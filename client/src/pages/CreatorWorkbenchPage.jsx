@@ -19,6 +19,7 @@ import {
   Check2,
   ChatDots,
   Eye,
+  FileEarmarkText,
   PencilSquare,
   PlayCircle,
   PlusLg,
@@ -32,6 +33,7 @@ import { formatLocalDateTime } from '../utils/time';
 import { API_BASE_URL } from '../config';
 import useRuntimeFeatures, { modelMenuOptions } from '../hooks/useRuntimeFeatures';
 import TrialRunModal from '../components/activity/TrialRunModal';
+import ConsentFormsModal from '../components/activity/ConsentFormsModal';
 import {
   INLINE_AI_MODE_GUIDE,
   parseSheetToBlocks,
@@ -676,6 +678,7 @@ export default function CreatorWorkbenchPage() {
   const [revisionBusy, setRevisionBusy] = useState(false);
   const [sandboxBusy, setSandboxBusy] = useState(false);
   const [trialOpen, setTrialOpen] = useState(false);
+  const [consentOpen, setConsentOpen] = useState(false);
   const [trialFixTarget, setTrialFixTarget] = useState(null); // { previewKey, request }
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [notice, setNotice] = useState('');
@@ -2450,15 +2453,30 @@ export default function CreatorWorkbenchPage() {
               : activity?.id ? ' · Activity version: not recorded yet' : ''}
           </div>
         </div>
-        <Button
-          ref={tutorialRefs.classLink}
-          variant="outline-secondary"
-          size="sm"
-          onClick={() => requestNavigation(effectiveClassId ? `/class/${effectiveClassId}` : '/manage-classes')}
-        >
-          <ArrowLeft className="me-1" /> Class
-        </Button>
+        <div className="d-flex gap-2">
+          {activity?.id ? (
+            <Button
+              variant="outline-secondary"
+              size="sm"
+              title="Print a consent form for each student, with their study ID"
+              onClick={() => setConsentOpen(true)}
+            >
+              <FileEarmarkText className="me-1" /> Consent forms
+            </Button>
+          ) : null}
+          <Button
+            ref={tutorialRefs.classLink}
+            variant="outline-secondary"
+            size="sm"
+            onClick={() => requestNavigation(effectiveClassId ? `/class/${effectiveClassId}` : '/manage-classes')}
+          >
+            <ArrowLeft className="me-1" /> Class
+          </Button>
+        </div>
       </div>
+      {activity?.id ? (
+        <ConsentFormsModal show={consentOpen} onHide={() => setConsentOpen(false)} activityId={activity.id} />
+      ) : null}
 
       {notice ? <Alert variant="info" className="py-2 mb-2">{notice}</Alert> : null}
       {error ? <Alert variant="danger" className="py-2 mb-2">{error}</Alert> : null}

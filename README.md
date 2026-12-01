@@ -135,6 +135,8 @@ Every rate shows its numerator and denominator (for example *23.2% · 527 / 2,26
 
 Students, groups, and instructors appear only as pseudonymous IDs (`S-…`, `G-…`, `I-…`, HMAC with `RESEARCH_ID_SECRET`), the same in every export; names and emails are never exported. Times are UTC. Turn columns are blank for runs without full turn data.
 
+**Consent forms (activity editor):** the **Consent forms** button at the top of the editor prints one consent form per student in a chosen course, each with the student's name and study ID (`S-…`, the same ID as in the exports). The built-in form is the collaboration study's consent; **Upload a different form…** replaces it for that activity (.docx, .html, .md, or .txt; use `{{student_name}}`, `{{study_id}}`, `{{course}}` as fields, or a name and ID line is added at the top). Printing needs `RESEARCH_ID_SECRET` and is recorded in the audit log (`consent_forms_printed`). Templates are stored in `consent_templates` (migration 028).
+
 **Checking one run:** `GET /api/research/runs/<instanceId>` returns how a single run was reconstructed (submits, attempts and outcomes, turns, interventions), for comparing against what happened in class.
 
 ### Observation view (View Groups page)

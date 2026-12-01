@@ -272,7 +272,7 @@ const RESEARCH_DATASETS = [
   ['feedback_revision_pairs', 'One row per answer the AI sent back: the answer, the feedback, the next answer, how much it changed, and the next decision. Contains answer text.'],
   ['group_participation', 'One row per run: group size, submit and turn balance, skipped turns, interventions, question outcomes, and time.'],
   ['student_longitudinal', 'One row per student per run: submits, share of the group\'s submits, attempts and decisions, and turns.'],
-  ['response_history', 'JSON Lines for coding answers (by hand or with an AI). One activity record with the full markup, then one record per question per group: the question\'s markup and the text before it in its question group, then every submitted version, AI decision, and AI feedback in order. In-class work only; surveys left out. Contains answer text: students may have written names, so review before sharing.', 'jsonl'],
+  ['response_history', 'JSON Lines for coding answers (by hand or with an AI). One activity record with the full markup, then one record per question per group: the group's members with their roles, the question\'s markup and the text before it in its question group, then every submitted version, AI decision, and AI feedback in order. In-class work only; surveys left out. Contains answer text: students may have written names, so review before sharing.', 'jsonl'],
 ];
 
 function DatasetButton({ dataset, selection, stamp, format = 'csv' }) {

@@ -116,6 +116,15 @@ test('response_history: activity markup first, then each question with every ver
   assert.equal(q.history[0].submitted_by, pseudonym('student', 101, SECRET));
   assert.equal(q.history[1].submitted_by, pseudonym('student', 102, SECRET));
   assert.equal(q.history[1].seconds_since_previous, 120);
+  // Every student member is listed with a group role (null when none was set).
+  assert.deepEqual(
+    q.group_members.map((m) => m.student_id).sort(),
+    [pseudonym('student', 101, SECRET), pseudonym('student', 102, SECRET)].sort()
+  );
+  assert.ok(q.group_members.every((m) => m.role === null));
+  const withRoles = buildDataset('response_history', [{ ...runA, groupRoles: new Map([[101, 'facilitator'], [102, 'qc']]) }], ctx)
+    .find((r) => r.record === 'question_history' && r.qid === '1a');
+  assert.equal(withRoles.group_members.find((m) => m.student_id === pseudonym('student', 101, SECRET)).role, 'facilitator');
   // 1b was accepted at once and not changed again.
   const b = rows.find((r) => r.qid === '1b');
   assert.deepEqual(b.history.map((h) => [h.answer_changed, h.ai_decision]), [[true, 'accepted']]);

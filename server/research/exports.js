@@ -235,6 +235,11 @@ function studentLongitudinalRows(run, ctx) {
 // window as every statistic). Surveys and questions never answered are left out.
 function responseHistoryRows(run, ctx) {
   const base = runColumns(run, ctx);
+  // Every student member of the group with their group role (facilitator,
+  // analyst, qc, spokesperson, or null), including members who never submitted.
+  const groupMembers = [...run.studentIds]
+    .map((id) => ({ student_id: ctx.pseudonym('student', id), role: run.groupRoles?.get(id) ?? null }))
+    .sort((a, b) => a.student_id.localeCompare(b.student_id));
   const meta = ctx.activityMeta?.get(run.activityId);
   const submitOrder = new Map(run.rec.submits.map((s, i) => [s.submitId, i]));
   const rows = [];
@@ -273,6 +278,7 @@ function responseHistoryRows(run, ctx) {
     rows.push({
       record: 'question_history',
       ...base,
+      group_members: groupMembers,
       qid: q.qid,
       question_group: q.groupNum,
       question_type: q.questionType,

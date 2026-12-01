@@ -106,6 +106,7 @@ function buildRuns(trace, reconstructOptions = {}) {
     const activity = trace.activities.get(instance.activityId);
     const members = trace.membersByInstance.get(instance.id) || [];
     const studentIds = new Set(members.filter((m) => m.isStudent).map((m) => m.studentId));
+    const groupRoles = new Map(members.filter((m) => m.isStudent).map((m) => [m.studentId, m.groupRole || null]));
     const rec = reconstructInstance({
       instance: { id: instance.id, startAt: instance.startAt, endedAt: instance.endedAt ?? null },
       members,
@@ -122,6 +123,7 @@ function buildRuns(trace, reconstructOptions = {}) {
       startAt: instance.startAt,
       groupSize: studentIds.size,
       studentIds,
+      groupRoles,
       status: runStatus(rec, instance),
       rec,
     });

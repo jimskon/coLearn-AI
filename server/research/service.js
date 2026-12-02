@@ -5,7 +5,7 @@
 
 const { loadResearchTrace } = require('./trace');
 const { reconstructInstance, DEFAULT_OPTIONS } = require('./reconstruct');
-const { computeResearchMetrics, sizeBucket } = require('./metrics');
+const { computeResearchMetrics, sizeBucket, SIZE_BUCKETS } = require('./metrics');
 const { buildDataset, toCsv, toJsonl, JSONL_DATASETS } = require('./exports');
 const { pseudonym, researchSecret } = require('./pseudonym');
 const { loadActivitySourceById } = require('../utils/activityContent');
@@ -70,7 +70,7 @@ function parseOptions(params = {}) {
       return d;
     })(),
     activityTypes: parseActivityTypes(params.activityTypes),
-    groupSize: ['2', '3', '4', 'other'].includes(String(params.groupSize)) ? String(params.groupSize) : 'all',
+    groupSize: SIZE_BUCKETS.includes(String(params.groupSize)) ? String(params.groupSize) : 'all',
     questionType: params.questionType ? String(params.questionType) : 'all',
     reconstruct: {
       idleThresholdMs: idleMinutes * 60000,

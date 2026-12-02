@@ -877,107 +877,79 @@ test('response evaluation includes prior attempts in the prompt when history exi
   }
 });
 
-test('response evaluation answers a clear in-domain question before grading', async () => {
-  const originalCreate = __testHooks.openai.chat.completions.create;
-  const aiReply = 'A loop stops when its condition becomes false, so check which value changes each time through.';
-  let aiCalledForQuestionHelp = false;
+// Whether a submission contains a question is decided by the grader from
+// meaning, not by a word list: "When the brackets are empty, the compiler
+// counts..." used to be taken as a question, answered with "Yes. ...", and
+// never graded.
+function mockGrader(reply) {
+  const original = __testHooks.openai.chat.completions.create;
+  const calls = [];
   __testHooks.openai.chat.completions.create = async (body) => {
-    const userMessage = (body?.messages || []).find((msg) => msg?.role === 'user')?.content || '';
-    if (userMessage.includes('Student clarifying question:')) {
-      aiCalledForQuestionHelp = true;
-      return {
-        id: 'chatcmpl-test-help',
-        object: 'chat.completion',
-        choices: [
-          {
-            index: 0,
-            message: {
-              role: 'assistant',
-              content: aiReply,
-            },
-            finish_reason: 'stop',
-          },
-        ],
-      };
-    }
+    calls.push(body);
     return {
-      id: 'chatcmpl-test-default',
+      id: 'chatcmpl-test-grader',
       object: 'chat.completion',
-      choices: [
-        {
-          index: 0,
-          message: {
-            role: 'assistant',
-            content: JSON.stringify({
-              accepted: false,
-              feedback: 'Please answer the question with one concrete detail.',
-            }),
-          },
-          finish_reason: 'stop',
-        },
-      ],
+      choices: [{ index: 0, message: { role: 'assistant', content: JSON.stringify(reply) }, finish_reason: 'stop' }],
     };
   };
+  return { calls, restore: () => { __testHooks.openai.chat.completions.create = original; } };
+}
 
+const evalBody = (studentAnswer) => ({
+  questionText: 'What does the loop do?',
+  studentAnswer,
+  sampleResponse: 'It repeats until the condition changes.',
+  feedbackPrompt: 'Focus on the repetition.',
+  guidance: 'Follow-ups: default',
+  instanceId: 0,
+  groupNum: 1,
+  answeredByUserId: 13,
+  retriesRequired: 0,
+  submissionString: studentAnswer,
+});
+
+test('an answer that starts with "When" is graded, in one AI call', async () => {
+  const answer = 'When the condition is true the loop repeats, and when it becomes false the loop stops.';
+  const mock = mockGrader({ decision: 'accepted', feedback: null, student_question: null, revision_requirement: null });
   try {
-    const response = await postJson('/api/ai/evaluate-response', {
-      questionText: 'What does the loop do?',
-      studentAnswer: 'I think it repeats because of the condition. Why does it stop there?',
-      sampleResponse: 'It repeats until the condition changes.',
-      feedbackPrompt: 'Focus on the repetition.',
-      guidance: 'Follow-ups: default',
-      instanceId: 0,
-      groupNum: 1,
-      answeredByUserId: 13,
-      retriesRequired: 0,
-      submissionString: 'I think it repeats because of the condition. Why does it stop there?',
-    });
-
+    const response = await postJson('/api/ai/evaluate-response', evalBody(answer));
     assert.equal(response.status, 200);
-    assert.equal(response.body.accepted, false);
-    assert.equal(aiCalledForQuestionHelp, true);
-    assert.equal(response.body.feedback, aiReply);
-    assert.notEqual(
-      response.body.feedback,
-      'This system only works in the context of its learning objectives.'
-    );
+    assert.equal(response.body.accepted, true);
+    assert.equal(mock.calls.length, 1);
+    const sys = mock.calls[0].messages.find((m) => m.role === 'system').content;
+    assert.match(sys, /STUDENT QUESTION RULE/);
   } finally {
-    __testHooks.openai.chat.completions.create = originalCreate;
+    mock.restore();
   }
 });
 
-test('response evaluation returns the exact fallback for an obvious off-topic question', async () => {
-  const originalFetch = global.fetch;
-  global.fetch = async (input, init) => {
-    const url = typeof input === 'string' ? input : input?.url || '';
-    if (url.includes('api.openai.com')) {
-      throw new Error('OpenAI should not be called for an obvious off-topic question');
-    }
-    return originalFetch(input, init);
-  };
-
+test('a genuine question is answered and the answer is still graded', async () => {
+  const reply = 'It stops once the condition becomes false, so watch which value changes each pass.';
+  const mock = mockGrader({ decision: 'accepted', feedback: reply, student_question: 'Why does it stop there?', revision_requirement: null });
   try {
-    const response = await postJson('/api/ai/evaluate-response', {
-      questionText: 'What does the loop do?',
-      studentAnswer: 'I am confused. What is the weather today?',
-      sampleResponse: 'It repeats until the condition changes.',
-      feedbackPrompt: 'Focus on the repetition.',
-      guidance: 'Follow-ups: default',
-      instanceId: 0,
-      groupNum: 1,
-      answeredByUserId: 13,
-      retriesRequired: 0,
-      submissionString: 'I am confused. What is the weather today?',
-    });
-
+    const response = await postJson('/api/ai/evaluate-response',
+      evalBody('It repeats because of the condition. Why does it stop there?'));
     assert.equal(response.status, 200);
-    assert.equal(response.body.accepted, false);
-    assert.equal(
-      response.body.feedback,
-      'This system only works in the context of its learning objectives.'
-    );
+    assert.equal(response.body.accepted, true);
+    // Accepted answers normally carry no feedback without \aimode{positive},
+    // but the group's question still gets its answer.
+    assert.equal(response.body.feedback, reply);
+    assert.equal(mock.calls.length, 1);
   } finally {
-    global.fetch = originalFetch;
+    mock.restore();
+  }
+});
+
+test('the grader prompt asks for what is right, then a hint, on revise', async () => {
+  const mock = mockGrader({ decision: 'revise', feedback: 'Your loop condition is right; what happens to i each pass?', student_question: null, revision_requirement: 'Explain when it stops.' });
+  try {
+    const response = await postJson('/api/ai/evaluate-response', evalBody('It repeats.'));
+    assert.equal(response.body.accepted, false);
+    const sys = mock.calls[0].messages.find((m) => m.role === 'system').content;
+    assert.match(sys, /first say specifically which part is right/);
+    assert.match(sys, /one hint or question they can act on/);
+  } finally {
+    mock.restore();
   }
 });
 

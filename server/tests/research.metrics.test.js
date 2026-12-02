@@ -53,7 +53,7 @@ const S = RESULT.sections;
 
 test('scale counts runs by group size', () => {
   assert.equal(find(S.scale, 'runs').value, 3);
-  assert.deepEqual(find(S.scale, 'runs_by_group_size').values, { 2: 1, 3: 1, 4: 1, other: 0 });
+  assert.deepEqual(find(S.scale, 'runs_by_group_size').values, { 2: 1, 3: 1, 4: 1, 5: 0, other: 0 });
   assert.equal(find(S.scale, 'students').value, 9);
   assert.equal(find(S.scale, 'group_submits').value, 7);
   assert.equal(find(S.scale, 'questions_answered').value, 6);
@@ -100,6 +100,7 @@ test('group-size breakdown keeps sizes 2, 3, 4 separate', () => {
   assert.equal(bucket('2').runs, 1);
   assert.equal(bucket('3').runs, 1);
   assert.equal(bucket('4').runs, 1);
+  assert.equal(bucket('5').runs, 0);
   assert.equal(bucket('other').runs, 0);
   assert.equal(find(bucket('3').metrics, 'response_balance_0_1').median, 0);
   assert.equal(find(bucket('3').metrics, 'dominant_member_share').median, 1);
@@ -191,4 +192,13 @@ test('date range excludes runs that started outside it', async () => {
   const loaded = await loadResearchTrace(db, { courseIds: [10], from: new Date(T0 + 24 * 60 * MIN) });
   assert.equal(loaded.instances.length, 0);
   assert.equal(loaded.excluded.outsideDateRange, 1);
+});
+
+test('groups of 5 are their own size, not "other"', () => {
+  const { sizeBucket, SIZE_BUCKETS } = require('../research/metrics');
+  assert.equal(sizeBucket(5), '5');
+  assert.equal(sizeBucket(6), 'other');
+  assert.equal(sizeBucket(1), 'other');
+  assert.deepEqual(SIZE_BUCKETS, ['2', '3', '4', '5', 'other']);
+  assert.equal(applyFilters([{ ...runA, groupSize: 5 }], { groupSize: '5', questionType: 'all' }).length, 1);
 });

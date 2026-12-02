@@ -269,6 +269,7 @@ export default function ResearchLayout() {
                 <option value="2">2 students</option>
                 <option value="3">3 students</option>
                 <option value="4">4 students</option>
+                <option value="5">5 students</option>
                 <option value="other">Other sizes</option>
               </Form.Select>
             </Col>

@@ -10,7 +10,7 @@ const { buildStudentResponsePrompt } = require('../ai/controller');
 // A wrong answer sent back with "Yes—the Reverse: line contains..." looked like
 // approval to the group, who then could not tell why they were not moving on.
 // A revise message must make clear the answer is not done and give a hint;
-// with positive feedback on, it also names what the group got right.
+// it says specifically what the group got right, then scaffolds the rest.
 
 const BASE = {
   questionText: 'Predict the output.',
@@ -33,7 +33,10 @@ test('a revise message must give a hint and not read as approval', async () => {
   assert.match(rule, /'Yes'/);
 });
 
-test('with \\aimode{positive}, it names what the group got right first', async () => {
-  assert.match(await ruleFor({ activityAiMode: 'positive' }), /Name one specific thing the group got right/);
-  assert.doesNotMatch(await ruleFor({ activityAiMode: '', questionAiMode: '' }), /got right/);
+test('with or without \\aimode{positive}, it says what is right, then scaffolds', async () => {
+  for (const mode of ['positive', '']) {
+    const rule = await ruleFor({ activityAiMode: mode, questionAiMode: '' });
+    assert.match(rule, /first say specifically which part is right/);
+    assert.match(rule, /hint or question/);
+  }
 });

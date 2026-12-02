@@ -62,13 +62,10 @@ const openai = isAiConfigured()
 // Models and reasoning effort (server/.env; see README, "AI models").
 const AI_MODELS = getAiModels();
 const MODEL = AI_MODELS.feedback;
-const GRADING_MODEL = AI_MODELS.grading;
 const FEEDBACK_REASONING_EFFORT = envReasoningEffort('FEEDBACK_REASONING_EFFORT');
-const GRADING_REASONING_EFFORT = envReasoningEffort('GRADING_REASONING_EFFORT');
 const AI_BLOCK_REASONING_EFFORT = envReasoningEffort('AI_BLOCK_REASONING_EFFORT', 'low');
 // Output-token limits (server/.env; see README, "AI token limits").
 const AI_BLOCK_TOKENS = envTokens('AI_BLOCK_TOKENS', 1600);
-const QUESTION_HELP_TOKENS = envTokens('QUESTION_HELP_TOKENS', 350);
 const GROUP_FEEDBACK_TOKENS = envTokens('GROUP_FEEDBACK_TOKENS', 700);
 const CODE_FEEDBACK_TOKENS = envTokens('CODE_FEEDBACK_TOKENS', 700);
 function buildChatCompletionOptions({
@@ -263,6 +260,8 @@ function normalizeAIResult(obj) {
     feedback,
     decision: decision || (accepted ? 'accepted' : 'revise'),
     hasExplicitDecision: Boolean(decision),
+    studentQuestion: [o.student_question, o.studentQuestion]
+      .find((value) => typeof value === 'string' && value.trim())?.trim() || null,
     revisionRequirement,
     seriousRevision:
       revisionSeverity === 'serious'
@@ -1006,9 +1005,8 @@ async function buildStudentResponsePrompt({
     positiveEnabled
       ? "When positive feedback is enabled and decision=accepted, use feedback only for a notably strong answer that shows clear, complete reasoning. For an ordinary sufficient or mostly-correct answer, feedback MUST be null so the group can move on quietly. When you do give positive feedback, make it one short, specific affirmative sentence that names a concrete idea the group got right; never use generic praise and never ask for more work or suggest a revision."
       : "",
-    positiveEnabled
-      ? "REVISE MESSAGE RULE: When decision=revise, the group must be able to tell from the message that their answer is not done yet. Name one specific thing the group got right, then point to the part that is wrong or missing with a hint or question they can act on, without giving the answer. Never open with a bare confirmation such as 'Yes' or 'Correct', and never write a message that only explains or confirms facts: students read that as approval and get stuck."
-      : "REVISE MESSAGE RULE: When decision=revise, the group must be able to tell from the message that their answer is not done yet. Point to the part that is wrong or missing with a hint or question they can act on, without giving the answer. Never open with a confirmation such as 'Yes' or 'Correct', and never write a message that only explains or confirms facts: students read that as approval and get stuck.",
+    "REVISE MESSAGE RULE: When decision=revise, the group must be able to tell from the message that their answer is not done yet. If part of the answer is correct, first say specifically which part is right (name the idea, value, or step), then scaffold the part that is wrong or missing with one hint or question they can act on, without giving the answer. If nothing is correct yet, skip straight to the hint. Never open with a bare confirmation such as 'Yes' or 'Correct', and never write a message that only explains or confirms facts: students read that as approval and get stuck.",
+    "STUDENT QUESTION RULE: A submission may include a genuine question the group is asking you, such as 'Why does push_back not compile?'. Decide this from meaning, not from wording: a sentence that explains or describes ('When we ran it, it printed...', 'When the brackets are empty, the compiler counts...') is part of the answer, not a question. If there is a genuine question, put it in student_question, answer it briefly in feedback without giving away the answer to the activity question, and still decide accepted/revise on the rest of the submission. If the question is clearly unrelated to the activity, feedback must be exactly: This system only works in the context of its learning objectives. Otherwise student_question is null.",
     "DECISION CONSISTENCY RULE: Decide accepted/revise before writing feedback. Use revise only when you can identify one specific, substantive requirement from the question or instructor feedbackprompt that the current answer does not yet meet. Put that requirement in revision_requirement. If the answer is sufficient and you cannot name such a requirement, return decision=accepted. Never say or imply that an answer is correct, complete, sufficient, or on the right track with no needed change while returning decision=revise.",
     effectiveLenientAcceptance
       ? "LENIENT ACCEPTANCE POLICY: The instructor explicitly does not want picky grading. If the answer is relevant and demonstrates the core idea, set decision=accepted and let the group move on—even when wording is informal, incomplete, imprecise, or missing a secondary detail. Do not use revise merely to request an optional example, a fuller explanation, improved wording, or an elaboration the prompt did not require."
@@ -1034,7 +1032,7 @@ async function buildStudentResponsePrompt({
     // wrong answer was a good start.
     positiveEnabled
       ? "When rejecting, use warm, collaborative language. Prefer 'You're on the right track — what about...' or 'Good start. Can you add...' over phrasing like 'you need to' or 'this is missing'."
-      : "When rejecting, be courteous and matter-of-fact: name what to add or change and ask one question that moves them toward it. Do NOT open with praise or an assessment of how well they did — no 'Good start', 'Nice work', 'You're on the right track', or any equivalent. Do not blame either; describe the gap, not the group.",
+      : "When rejecting, be courteous and matter-of-fact: name what to add or change and ask one question that moves them toward it. Do NOT open with praise or an assessment of how well they did — no 'Good start', 'Nice work', 'You're on the right track', or any equivalent. Stating plainly which specific part is correct is not praise and is fine. Do not blame either; describe the gap, not the group.",
     positiveEnabled
       ? "If the answer shows the group understands the concept but expressed it vaguely, lean toward accepting and use feedback to affirm what they got right."
       : "If the answer shows the group understands the concept but expressed it vaguely, lean toward accepting. Accepted answers get feedback=null; do not use the feedback field to praise.",
@@ -1064,6 +1062,7 @@ async function buildStudentResponsePrompt({
   const schema = `Return JSON only:
 {"decision":"accepted"|"revise",
  "feedback": null|string,
+ "student_question": null|string,
  "revision_requirement": null|string,
  "revision_severity":"normal"|"serious"}`;
 
@@ -1125,153 +1124,6 @@ async function buildStudentResponsePrompt({
     activityGuide,
     followupQ,
   };
-}
-
-function extractStudentQuestion(answerText = "") {
-  const text = stripHtml(answerText)
-    .replace(/\s+/g, " ")
-    .trim();
-
-  if (!text) return null;
-
-  const sentences = text
-    .split(/(?<=[?.!])\s+/)
-    .map((part) => part.trim())
-    .filter(Boolean);
-
-  const interrogativeStart = /^(what|why|how|when|where|which|who|whom|whose|can|could|would|should|do|does|did|is|are|am|will|may|might)\b/i;
-
-  for (const sentence of sentences) {
-    if (interrogativeStart.test(sentence) && sentence.includes("?")) {
-      return sentence.replace(/[?.!]+$/g, "").trim();
-    }
-  }
-
-  for (const sentence of sentences) {
-    if (sentence.includes("?") || interrogativeStart.test(sentence)) {
-      return sentence.replace(/[?.!]+$/g, "").trim();
-    }
-  }
-
-  return null;
-}
-
-function isSerializedTableResponse(answerText = "") {
-  // Table snapshots deliberately preserve author-provided column headings.
-  // A heading such as "Why?" is not a student question and must never divert
-  // the response into the AI-help route.
-  return String(answerText || '')
-    .replace(/\r\n/g, '\n')
-    .split('\n')
-    .some((line) => /^\s*\|.*\|\s*$/.test(line));
-}
-
-function tokenizeHelpfulWords(text = "") {
-  const STOP_WORDS = new Set([
-    "what",
-    "why",
-    "how",
-    "when",
-    "where",
-    "which",
-    "who",
-    "whom",
-    "whose",
-    "can",
-    "could",
-    "would",
-    "should",
-    "do",
-    "does",
-    "did",
-    "is",
-    "are",
-    "am",
-    "will",
-    "may",
-    "might",
-    "the",
-    "this",
-    "that",
-    "these",
-    "those",
-    "question",
-    "activity",
-    "answer",
-    "program",
-    "code",
-    "loop",
-  ]);
-  return new Set(
-    String(text || "")
-      .toLowerCase()
-      .replace(/[^a-z0-9\s]/g, " ")
-      .split(/\s+/)
-      .map((word) => word.trim())
-      .filter((word) => word.length >= 4 && !STOP_WORDS.has(word))
-  );
-}
-
-function isClearlyOffTopicQuestion(questionAsked = "", sources = []) {
-  const question = String(questionAsked || "").toLowerCase().trim();
-  if (!question) return false;
-
-  const obviousOffTopic = [
-    /\bweather\b/i,
-    /\bsports?\b/i,
-    /\bmovie(s)?\b/i,
-    /\bmusic\b/i,
-    /\brecipe\b/i,
-    /\bdinner\b/i,
-    /\blunch\b/i,
-    /\bbreakfast\b/i,
-    /\bfootball\b/i,
-    /\bbasketball\b/i,
-    /\bsoccer\b/i,
-    /\bgame\b/i,
-    /\btravel\b/i,
-    /\bpolitic(s|al)?\b/i,
-    /\bcapital city\b/i,
-    /\bstock(s)?\b/i,
-    /\bprice(s)?\b/i,
-  ];
-
-  if (obviousOffTopic.some((pattern) => pattern.test(question))) {
-    return true;
-  }
-
-  const sourceTokens = new Set();
-  for (const source of sources) {
-    for (const token of tokenizeHelpfulWords(source)) {
-      sourceTokens.add(token);
-    }
-  }
-
-  const questionTokens = tokenizeHelpfulWords(question);
-  for (const token of questionTokens) {
-    if (sourceTokens.has(token)) {
-      return false;
-    }
-  }
-  return false;
-}
-
-function buildLocalClarifyingHint(questionText = "", questionAsked = "", studentAnswer = "") {
-  const q = `${questionText} ${questionAsked} ${studentAnswer}`.toLowerCase();
-
-  if (/\bloop\b|\brepeat\b/.test(q)) {
-    return "Think about the condition that controls when the loop stops.";
-  }
-
-  if (/\bturtle\b/.test(q)) {
-    return "The turtle is the drawing cursor object created by `turtle.Turtle()`.";
-  }
-
-  if (/\bprint\b|\boutput\b/.test(q)) {
-    return "Focus on what the code prints or does when it runs.";
-  }
-
-  return "Think about the part of the question that still feels unclear and connect it to the code or output.";
 }
 
 function compactQuestionExcerpt(questionText = "") {
@@ -1432,61 +1284,6 @@ function evaluateQuestionListSubmission({
   return {
     accepted: true,
     feedback: null,
-  };
-}
-
-async function buildStudentQuestionHelpPrompt({
-  questionText,
-  studentAnswer,
-  codeContext = "",
-  sampleResponse = "",
-  feedbackPrompt = "",
-  guidance = "",
-  questionAsked = "",
-  activityLanguage = '',
-}) {
-  const feedbackLanguage = getActivityFeedbackLanguage(activityLanguage);
-  const activityGuide = stripHtml(guidance || "");
-  const questionGuide = stripHtml(feedbackPrompt || "");
-
-  const sys = [
-    "You are a concise learning helper for a collaborative activity.",
-    "The student's submission may include both an attempted answer and a clarifying question.",
-    "Use the activity question, any shown code, the sample response, and the student's current answer as context.",
-    "Answer only the clarifying question; do not solve the whole program or give a full worked solution.",
-    "Assume the question is on-topic unless the activity context clearly shows otherwise.",
-    "Give a short supportive answer or hint in 1-3 sentences.",
-    "Keep the reply helpful and bounded to the activity.",
-    `Write the entire reply in ${feedbackLanguage}; do not mix languages.`,
-    "Do not mention grading, points, rubrics, or scoring.",
-    "If the question is clearly outside the activity, reply with exactly: This system only works in the context of its learning objectives.",
-  ].join("\n");
-
-  const user = [
-    `Activity question:\n${stripHtml(questionText)}`,
-    codeContext ? `Shown code/context:\n${stripHtml(codeContext)}` : "",
-    sampleResponse
-      ? `Sample / acceptance envelope (do not quote):\n${stripHtml(sampleResponse)}`
-      : "",
-    questionGuide
-      ? `Instructor feedbackprompt (meta; do not quote):\n${questionGuide}`
-      : "",
-    activityGuide
-      ? `Activity guidance (meta; do not quote):\n${activityGuide}`
-      : "",
-    `Student current answer:\n${stripHtml(studentAnswer)}`,
-    `Student clarifying question:\n${stripHtml(questionAsked)}`,
-    "Answer the question briefly without giving away the entire solution.",
-    "If the question is clearly off-topic, use exactly: This system only works in the context of its learning objectives.",
-  ]
-    .filter(Boolean)
-    .join("\n\n");
-
-  return {
-    sys,
-    user,
-    activityGuide,
-    questionGuide,
   };
 }
 
@@ -2050,9 +1847,6 @@ async function evaluateStudentResponse(req, res) {
   );
 
   const answerRaw = String(studentAnswer || "").trim();
-  const questionAsked = (hasTableResponse || isSerializedTableResponse(answerRaw))
-    ? null
-    : extractStudentQuestion(answerRaw);
 
   if (qid && instanceId && await hasAcceptedHistoryLock(instanceId, qid, answerRaw)) {
     accepted = true;
@@ -2092,56 +1886,6 @@ async function evaluateStudentResponse(req, res) {
     return await applyGateAndSend();
   }
 
-  if (questionAsked) {
-    if (isClearlyOffTopicQuestion(questionAsked, [
-      questionText,
-      codeContext,
-      sampleResponse,
-      feedbackPrompt,
-      guidance,
-    ])) {
-      accepted = false;
-      feedback = "This system only works in the context of its learning objectives.";
-      return await applyGateAndSend();
-    }
-
-    accepted = false;
-    try {
-      const promptParts = await buildStudentQuestionHelpPrompt({
-        questionText,
-        studentAnswer,
-        codeContext,
-        sampleResponse,
-        feedbackPrompt,
-        guidance,
-        questionAsked,
-        activityLanguage,
-      });
-
-      const chat = await openai.chat.completions.create(buildChatCompletionOptions({
-        model: GRADING_MODEL,
-        messages: [
-          { role: "system", content: promptParts.sys },
-          { role: "user", content: promptParts.user },
-        ],
-        temperature: 0.1,
-        maxTokens: QUESTION_HELP_TOKENS,
-        reasoningEffort: GRADING_REASONING_EFFORT,
-      }));
-      if (chatHitLimit(chat)) {
-        recordAiTokenLimit({ setting: 'QUESTION_HELP_TOKENS', limit: QUESTION_HELP_TOKENS, model: GRADING_MODEL, where: 'student question help', req, activityInstanceId: instanceId });
-      }
-
-      const raw = (chat.choices?.[0]?.message?.content ?? "").trim();
-      feedback = raw || buildLocalClarifyingHint(questionText, questionAsked, studentAnswer);
-    } catch (err) {
-      if (AI_DEBUG) {
-        console.warn("[AI_DEBUG] clarifying-question help failed; using local fallback", err?.message || err);
-      }
-      feedback = buildLocalClarifyingHint(questionText, questionAsked, studentAnswer);
-    }
-    return await applyGateAndSend();
-  }
 
   const promptParts = await buildStudentResponsePrompt({
     questionText,
@@ -2275,7 +2019,12 @@ async function evaluateStudentResponse(req, res) {
         : "Add one more concrete detail that directly answers the prompt.";
     }
 
-    if (accepted) {
+    // An accepted answer normally moves on quietly, but if the group asked a
+    // question, the feedback carries the answer to it.
+    const answersStudentQuestion = Boolean(norm.studentQuestion && feedback);
+    if (norm.studentQuestion) console.log('[STUDENT_QUESTION]', { qid: qidHint, question: norm.studentQuestion, accepted });
+
+    if (accepted && !answersStudentQuestion) {
       if (!positiveEnabled) {
         feedback = null;
       }
@@ -2300,7 +2049,7 @@ async function evaluateStudentResponse(req, res) {
     // erase feedback for a revise decision: a student who is blocked needs to
     // know the concrete reason. Accepted feedback is already suppressed above
     // unless the author explicitly opted into `positive`.
-    if (accepted && !positiveEnabled && isNone(feedbackPrompt) && !policy.requirementsOnly) {
+    if (accepted && !answersStudentQuestion && !positiveEnabled && isNone(feedbackPrompt) && !policy.requirementsOnly) {
       feedback = null;
     }
 
@@ -2907,8 +2656,6 @@ module.exports = {
   callLLMJsonStrict,
   buildAttemptHistoryContext,
   buildStudentResponsePrompt,
-  buildStudentQuestionHelpPrompt,
-  extractStudentQuestion,
   __testHooks: {
     openai,
     getInlineAiModel,

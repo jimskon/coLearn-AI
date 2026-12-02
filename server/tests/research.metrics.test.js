@@ -53,7 +53,7 @@ const S = RESULT.sections;
 
 test('scale counts runs by group size', () => {
   assert.equal(find(S.scale, 'runs').value, 3);
-  assert.deepEqual(find(S.scale, 'runs_by_group_size').values, { 2: 1, 3: 1, 4: 1, 5: 0, other: 0 });
+  assert.deepEqual(find(S.scale, 'runs_by_group_size').values, { 1: 0, 2: 1, 3: 1, 4: 1, 5: 0, '6+': 0 });
   assert.equal(find(S.scale, 'students').value, 9);
   assert.equal(find(S.scale, 'group_submits').value, 7);
   assert.equal(find(S.scale, 'questions_answered').value, 6);
@@ -101,7 +101,8 @@ test('group-size breakdown keeps sizes 2, 3, 4 separate', () => {
   assert.equal(bucket('3').runs, 1);
   assert.equal(bucket('4').runs, 1);
   assert.equal(bucket('5').runs, 0);
-  assert.equal(bucket('other').runs, 0);
+  assert.equal(bucket('1').runs, 0);
+  assert.equal(bucket('6+').runs, 0);
   assert.equal(find(bucket('3').metrics, 'response_balance_0_1').median, 0);
   assert.equal(find(bucket('3').metrics, 'dominant_member_share').median, 1);
   assert.deepEqual(
@@ -194,11 +195,30 @@ test('date range excludes runs that started outside it', async () => {
   assert.equal(loaded.excluded.outsideDateRange, 1);
 });
 
-test('groups of 5 are their own size, not "other"', () => {
+test('group sizes are 1 to 5, then 6+', () => {
   const { sizeBucket, SIZE_BUCKETS } = require('../research/metrics');
+  assert.deepEqual(SIZE_BUCKETS, ['1', '2', '3', '4', '5', '6+']);
+  assert.equal(sizeBucket(1), '1');
   assert.equal(sizeBucket(5), '5');
-  assert.equal(sizeBucket(6), 'other');
-  assert.equal(sizeBucket(1), 'other');
-  assert.deepEqual(SIZE_BUCKETS, ['2', '3', '4', '5', 'other']);
-  assert.equal(applyFilters([{ ...runA, groupSize: 5 }], { groupSize: '5', questionType: 'all' }).length, 1);
+  assert.equal(sizeBucket(6), '6+');
+  assert.equal(sizeBucket(9), '6+');
+  assert.equal(applyFilters([{ ...runA, groupSize: 1 }], { groupSize: '1', questionType: 'all' }).length, 1);
+  assert.equal(applyFilters([{ ...runA, groupSize: 7 }], { groupSize: '6+', questionType: 'all' }).length, 1);
+  assert.equal(RESULT.breakdowns.groupSize.find((b) => b.key === '1').label, '1 student');
+});
+
+test('runs of 6+ students are listed one by one', () => {
+  assert.deepEqual(find(S.scale, 'runs_by_group_size').largeRuns, []);
+  // Run C has 4 members, 4 of whom submitted; pretend two more were on the roster.
+  const big = { ...runC, groupSize: 6, studentIds: new Set([301, 302, 303, 304, 305, 306]) };
+  const result = computeResearchMetrics([runA, big], {
+    courseLabels: new Map([[10, 'CS 1 Fall']]),
+    activityTitles: new Map([[20, 'Arrays']]),
+  });
+  const metric = find(result.sections.scale, 'runs_by_group_size');
+  assert.equal(metric.values['6+'], 1);
+  assert.deepEqual(metric.largeRuns, [{
+    instanceId: 3, course: 'CS 1 Fall', activity: 'Arrays',
+    date: new Date(T0).toISOString().slice(0, 10), size: 6, submitters: 4, status: big.status,
+  }]);
 });

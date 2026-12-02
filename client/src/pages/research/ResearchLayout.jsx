@@ -266,11 +266,12 @@ export default function ResearchLayout() {
               <Form.Label className="small mb-0">Group size</Form.Label>
               <Form.Select size="sm" value={draft.groupSize} onChange={(e) => setDraft((d) => ({ ...d, groupSize: e.target.value }))}>
                 <option value="all">All</option>
+                <option value="1">1 student</option>
                 <option value="2">2 students</option>
                 <option value="3">3 students</option>
                 <option value="4">4 students</option>
                 <option value="5">5 students</option>
-                <option value="other">Other sizes</option>
+                <option value="6+">6+ students</option>
               </Form.Select>
             </Col>
             <Col xs={6} md={2}>

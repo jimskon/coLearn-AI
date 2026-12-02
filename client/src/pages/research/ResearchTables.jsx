@@ -12,6 +12,29 @@ function MetricCell({ metric, strong = false }) {
   );
 }
 
+// Runs of 6+ students, listed so each one can be checked.
+function LargeRunsTable({ runs }) {
+  return (
+    <Table size="sm" bordered className="mb-0 small">
+      <thead>
+        <tr><th>Course</th><th>Activity</th><th>Date</th><th className="text-end">Size</th><th className="text-end">Submitted</th><th>Status</th></tr>
+      </thead>
+      <tbody>
+        {runs.map((r) => (
+          <tr key={r.instanceId}>
+            <td>{r.course}</td>
+            <td>{r.activity}</td>
+            <td>{r.date || '—'}</td>
+            <td className="text-end">{r.size}</td>
+            <td className="text-end" title="Members who submitted at least once">{r.submitters}</td>
+            <td>{String(r.status || '').replace(/_/g, ' ')}</td>
+          </tr>
+        ))}
+      </tbody>
+    </Table>
+  );
+}
+
 /** One section: a row per metric, with its definition under the label. */
 export function MetricTable({ metrics = [] }) {
   if (!metrics.length) return <div className="text-muted">No metrics.</div>;
@@ -19,15 +42,25 @@ export function MetricTable({ metrics = [] }) {
     <Table responsive className="mb-0 align-middle">
       <tbody>
         {metrics.map((m) => (
-          <tr key={m.key}>
-            <td style={{ width: '58%' }}>
-              <div>{m.label}</div>
-              <div className="small text-muted">{m.description}</div>
-            </td>
-            <td className="text-end">
-              <MetricCell metric={m} strong />
-            </td>
-          </tr>
+          <React.Fragment key={m.key}>
+            <tr>
+              <td style={{ width: '58%' }}>
+                <div>{m.label}</div>
+                <div className="small text-muted">{m.description}</div>
+              </td>
+              <td className="text-end">
+                <MetricCell metric={m} strong />
+              </td>
+            </tr>
+            {m.largeRuns?.length ? (
+              <tr>
+                <td colSpan={2} className="pt-0">
+                  <div className="small text-muted mb-1">Runs with 6 or more students</div>
+                  <LargeRunsTable runs={m.largeRuns} />
+                </td>
+              </tr>
+            ) : null}
+          </React.Fragment>
         ))}
       </tbody>
     </Table>

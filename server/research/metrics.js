@@ -41,11 +41,30 @@ function count(value) {
 const metric = (key, label, description, data) => ({ key, label, description, ...data });
 const seconds = (ms) => (ms == null ? null : ms / 1000);
 
-// Groups run from 2 to 5 students; anything else is reported as "other".
-const SIZE_BUCKETS = ['2', '3', '4', '5', 'other'];
+// Groups run from 1 to 5 students. A run of 1 is normal: a student who was
+// late or absent may be allowed to do the activity on their own. 6 or more is
+// rare, so those runs are also listed one by one (largeGroupRuns).
+const SIZE_BUCKETS = ['1', '2', '3', '4', '5', '6+'];
+const LARGE_SIZE = 6;
 
 function sizeBucket(size) {
-  return size >= 2 && size <= 5 ? String(size) : 'other';
+  return size >= LARGE_SIZE ? '6+' : String(size);
+}
+
+// Runs of 6+ students, one row each, so they can be checked by hand.
+function largeGroupRuns(runs, { courseLabels = new Map(), activityTitles = new Map() } = {}) {
+  return runs
+    .filter((run) => run.groupSize >= LARGE_SIZE)
+    .sort((a, b) => (a.startAt ?? 0) - (b.startAt ?? 0))
+    .map((run) => ({
+      instanceId: run.instanceId,
+      course: courseLabels.get(run.courseId) || `Course ${run.courseId}`,
+      activity: activityTitles.get(run.activityId) || `Activity ${run.activityId}`,
+      date: run.startAt != null ? new Date(run.startAt).toISOString().slice(0, 10) : null,
+      size: run.groupSize,
+      submitters: [...run.studentIds].filter((id) => (run.rec.participation.submitsByStudent.get(id) || 0) > 0).length,
+      status: run.status,
+    }));
 }
 
 // Questions that count for AI-gating statistics: not surveys, evaluated at least once.
@@ -68,7 +87,7 @@ function runStatusCounts(runs) {
   return counts;
 }
 
-function scaleMetrics(runs, questions) {
+function scaleMetrics(runs, questions, labels = {}) {
   const students = new Set();
   for (const run of runs) for (const id of run.studentIds) students.add(id);
   const bySize = Object.fromEntries(SIZE_BUCKETS.map((b) => [b, 0]));
@@ -80,7 +99,9 @@ function scaleMetrics(runs, questions) {
     metric('students', 'Students', 'Distinct student-role users who were members of an included run.', count(students.size)),
     metric('group_submits', 'Group submits', 'Submit clicks recorded as group submits.', count(runs.reduce((n, r) => n + r.rec.submits.length, 0))),
     metric('questions_answered', 'Questions answered', 'Question instances (question x run) with at least one submitted answer, excluding surveys.', count(answeredQuestions(questions).length)),
-    metric('runs_by_group_size', 'Runs by group size', 'Student members per run: 2, 3, 4, 5, or other.', { kind: 'distribution', values: bySize }),
+    metric('runs_by_group_size', 'Runs by group size',
+      'Student members per run: 1 to 5, or 6+. A run of 1 is a student working alone (for example, after being late or absent); runs of 6+ are listed below.',
+      { kind: 'distribution', values: bySize, largeRuns: largeGroupRuns(runs, labels) }),
     metric('runs_by_status', 'Runs by status',
       'In-class work only: completed (last question group finished within the in-class session); not finished in class (group submits, but the activity was not finished); or no submits (opened, never submitted).',
       { kind: 'distribution', values: runStatusCounts(runs) }),
@@ -300,7 +321,7 @@ function isoWeekStart(ms) {
 function breakdowns(runs, questions, { courseLabels = new Map(), activityTitles = new Map() } = {}) {
   const groupSize = SIZE_BUCKETS.map((bucket) => {
     const subset = runs.filter((r) => sizeBucket(r.groupSize) === bucket);
-    return { key: bucket, label: bucket === 'other' ? 'Other sizes' : `${bucket} students`, runs: subset.length, metrics: coreMetrics(subset, allQuestions(subset)) };
+    return { key: bucket, label: bucket === '1' ? '1 student' : `${bucket} students`, runs: subset.length, metrics: coreMetrics(subset, allQuestions(subset)) };
   });
 
   const types = [...new Set(questions.map((q) => q.questionType))].sort();
@@ -366,7 +387,7 @@ function computeResearchMetrics(runs, { excluded = {}, courseLabels, activityTit
   const questions = allQuestions(runs);
   return {
     sections: {
-      scale: scaleMetrics(runs, questions),
+      scale: scaleMetrics(runs, questions, { courseLabels, activityTitles }),
       participation: participationMetrics(runs),
       aiGating: gatingMetrics(questions, runs),
       revision: revisionMetrics(questions),

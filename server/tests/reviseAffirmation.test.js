@@ -40,3 +40,10 @@ test('with or without \\aimode{positive}, it says what is right, then scaffolds'
     assert.match(rule, /hint or question/);
   }
 });
+
+test('hints may not offer the right answer as one of the choices', async () => {
+  const { sys } = await buildStudentResponsePrompt({ ...BASE });
+  const rule = sys.split('\n').find((line) => line.startsWith('HINT GIVEAWAY RULE')) || '';
+  assert.match(rule, /one of two or more options/);
+  assert.match(rule, /point to something the student can examine or try/);
+});

@@ -19,6 +19,7 @@ function sha256Hex(s) {
 }
 
 const { gradeTestQuestionHttp, gradeTestQuestion } = require("./grading");
+const { HINT_GIVEAWAY_RULE } = require("./hintRules");
 
 // When no usable key is configured, hand every caller a stub client instead of
 // a real one. Guarding at the call sites was wrong: it skipped input validation
@@ -1006,6 +1007,7 @@ async function buildStudentResponsePrompt({
       ? "When positive feedback is enabled and decision=accepted, use feedback only for a notably strong answer that shows clear, complete reasoning. For an ordinary sufficient or mostly-correct answer, feedback MUST be null so the group can move on quietly. When you do give positive feedback, make it one short, specific affirmative sentence that names a concrete idea the group got right; never use generic praise and never ask for more work or suggest a revision."
       : "",
     "REVISE MESSAGE RULE: When decision=revise, the group must be able to tell from the message that their answer is not done yet. If part of the answer is correct, first say specifically which part is right (name the idea, value, or step), then scaffold the part that is wrong or missing with one hint or question they can act on, without giving the answer. If nothing is correct yet, skip straight to the hint. Never open with a bare confirmation such as 'Yes' or 'Correct', and never write a message that only explains or confirms facts: students read that as approval and get stuck.",
+    HINT_GIVEAWAY_RULE,
     "STUDENT QUESTION RULE: A submission may include a genuine question the group is asking you, such as 'Why does push_back not compile?'. Decide this from meaning, not from wording: a sentence that explains or describes ('When we ran it, it printed...', 'When the brackets are empty, the compiler counts...') is part of the answer, not a question. If there is a genuine question, put it in student_question, answer it briefly in feedback without giving away the answer to the activity question, and still decide accepted/revise on the rest of the submission. If the question is clearly unrelated to the activity, feedback must be exactly: This system only works in the context of its learning objectives. Otherwise student_question is null.",
     "DECISION CONSISTENCY RULE: Decide accepted/revise before writing feedback. Use revise only when you can identify one specific, substantive requirement from the question or instructor feedbackprompt that the current answer does not yet meet. Put that requirement in revision_requirement. If the answer is sufficient and you cannot name such a requirement, return decision=accepted. Never say or imply that an answer is correct, complete, sufficient, or on the right track with no needed change while returning decision=revise.",
     effectiveLenientAcceptance
@@ -2474,6 +2476,7 @@ Rules:
 - feedback must be null or brief encouragement when accepted.
 - ${concisePositiveFeedback ? "When accepted feedback is shown, it must be exactly one short affirmative sentence." : "Accepted feedback may be a concise affirmative message when enabled."}
 - if rejected, feedback must be ONE short actionable hint.
+- ${HINT_GIVEAWAY_RULE}
 - No style/naming/formatting nits. No extra features beyond the prompt.
 - Use prior group attempts to avoid repeating feedback and to choose the right scaffolding level, but decide accepted=true/false from the current code and output.
 - If accepted=false, error_line and error_reason MUST both be non-null.

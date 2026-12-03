@@ -10,11 +10,8 @@ const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
 const MODEL = getAiModels().grading;
 const GRADING_REASONING_EFFORT = envReasoningEffort("GRADING_REASONING_EFFORT");
 
-function stripHtml(s = "") {
-  return String(s)
-    .replace(/<br\s*\/?>/gi, "\n")
-    .replace(/<\/?[A-Za-z!][^>]*>/g, "");
-}
+// Removes HTML tags but keeps code such as pair<string, int> (see shared/stripHtml.cjs).
+const { stripHtml } = require("../../shared/stripHtml.cjs");
 
 function normalizeScoreBands(scores = {}, rubric = {}) {
   const source = (obj, key) => obj && Object.prototype.hasOwnProperty.call(obj, key) ? obj[key] : undefined;

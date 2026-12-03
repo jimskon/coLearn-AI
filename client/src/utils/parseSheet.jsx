@@ -32,6 +32,7 @@ import ActivityCppBlock from '../components/activity/ActivityCppBlock';
 import { Alert } from 'react-bootstrap';
 import { createDisplayCodeBlock, parseDisplayCodeBlockCommand } from './displayCodeBlocks';
 import { fileLanguage, fileResponseKey, isSaveableFilename, parseFileOptions } from './fileBlocks';
+import { readBracedArg } from './bracedArg';
 import codeBlockFamilies from '../../../shared/codeBlockFamilies.cjs';
 import activityGrammar from '../../../shared/activityGrammar.cjs';
 import { questionTypeLabel } from './questionTypes';
@@ -2210,25 +2211,25 @@ export function parseSheetToBlocks(lines, options = {}) {
     }
 
     if (trimmed.startsWith('\\sampleresponses{')) {
-      const m = trimmed.match(/\\sampleresponses\{([\s\S]+?)\}/);
-      if (m && currentQuestion) {
-        currentQuestion.samples.push(format(m[1]));
+      const sample = readBracedArg(trimmed, 'sampleresponses');
+      if (sample && currentQuestion) {
+        currentQuestion.samples.push(format(sample));
         currentQuestion.sourceMeta?.sampleLines.push(lineNo);
       }
       continue;
     }
     if (trimmed.startsWith('\\feedbackprompt{')) {
-      const m = trimmed.match(/\\feedbackprompt\{([\s\S]+?)\}/);
-      if (m && currentQuestion) {
-        currentQuestion.feedback.push(format(m[1]));
+      const feedback = readBracedArg(trimmed, 'feedbackprompt');
+      if (feedback && currentQuestion) {
+        currentQuestion.feedback.push(format(feedback));
         currentQuestion.sourceMeta?.feedbackLines.push(lineNo);
       }
       continue;
     }
     if (trimmed.startsWith('\\followupprompt{')) {
-      const m = trimmed.match(/\\followupprompt\{([\s\S]+?)\}/);
-      if (m && currentQuestion) {
-        const raw = (m[1] || '').trim();
+      const followup = readBracedArg(trimmed, 'followupprompt');
+      if (followup && currentQuestion) {
+        const raw = followup.trim();
         if (raw) {
           currentQuestion.followups.push(format(raw));
           currentQuestion.sourceMeta?.followupLines.push(lineNo);

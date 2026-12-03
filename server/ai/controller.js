@@ -194,11 +194,8 @@ function logModelRaw(tag, raw) {
 }
 
 // ---------- Shared helpers ----------
-function stripHtml(s = "") {
-  return String(s)
-    .replace(/<br\s*\/?>/gi, "\n")
-    .replace(/<\/?[A-Za-z!][^>]*>/g, "");
-}
+// Removes HTML tags but keeps code such as pair<string, int> (see shared/stripHtml.cjs).
+const { stripHtml } = require("../../shared/stripHtml.cjs");
 
 function normalizeAIResult(obj) {
   const o = (obj && typeof obj === 'object') ? obj : {};

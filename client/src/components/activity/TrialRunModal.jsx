@@ -10,16 +10,14 @@ import { Modal, Button, ButtonGroup, Table, Badge, Alert, ProgressBar } from 're
 import { parseSheetToBlocks } from '../../utils/parseSheet';
 import { runSkulptCode } from '../../utils/runSkulptCode';
 import { editedFilesUsedBy } from '../../utils/fileBlocks';
+import htmlText from '../../../../shared/stripHtml.cjs';
 import { API_BASE_URL } from '../../config';
 
 const GRADED_MODES = new Set(['test', 'practice', 'assignment']);
 const TURTLE_TARGET_ID = 'trial-run-turtle';
 
-const stripHtml = (s = '') =>
-  String(s)
-    .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/?[A-Za-z!][^>]*>/g, '')
-    .trim();
+// Removes HTML tags but keeps code such as pair<string, int>.
+const stripHtml = (s = '') => htmlText.stripHtml(s).trim();
 
 const bandPoints = (band) =>
   typeof band === 'number' ? band : Number(band?.points) || 0;

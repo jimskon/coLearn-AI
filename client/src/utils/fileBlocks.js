@@ -73,3 +73,21 @@ export function collectStarterFiles(preamble = [], groups = []) {
   }
   return files;
 }
+
+// Names of the activity files that a code box uses and that differ from their
+// starter text. A file counts as used when the box pulls it in with \include
+// or its code names it in quotes, as in #include "account.h" or
+// open("data.txt"). A question whose work is all in such files (the code box
+// is only a test) counts as changed even when the box itself is untouched.
+//   current, starters: { filename: content }
+export function editedFilesUsedBy(code, includeFiles, current = {}, starters = {}) {
+  const norm = (s) => String(s ?? '').replace(/\r\n/g, '\n').replace(/[ \t]+$/gm, '').trim();
+  const text = String(code ?? '');
+  const used = new Set(Array.isArray(includeFiles) ? includeFiles : []);
+  for (const name of Object.keys(starters)) {
+    if (text.includes(`"${name}"`) || text.includes(`'${name}'`)) used.add(name);
+  }
+  return [...used].filter(
+    (name) => name in starters && name in current && norm(current[name]) !== norm(starters[name]),
+  );
+}

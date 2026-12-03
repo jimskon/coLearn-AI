@@ -9,6 +9,7 @@ import React, { useMemo, useRef, useState } from 'react';
 import { Modal, Button, ButtonGroup, Table, Badge, Alert, ProgressBar } from 'react-bootstrap';
 import { parseSheetToBlocks } from '../../utils/parseSheet';
 import { runSkulptCode } from '../../utils/runSkulptCode';
+import { editedFilesUsedBy } from '../../utils/fileBlocks';
 import { API_BASE_URL } from '../../config';
 
 const GRADED_MODES = new Set(['test', 'practice', 'assignment']);
@@ -393,8 +394,14 @@ export default function TrialRunModal({ show, onHide, sourceText = '', features 
         },
         codeContext: (q.codeBlocks || []).map((b) => b.content).filter(Boolean).join('\n\n'),
       }, 'Grading (group Check)');
-    } else if (sameCode(answer.code, box.starter)) {
-      // The run page refuses unchanged starter code before any AI call.
+    } else if (sameCode(answer.code, box.starter) && editedFilesUsedBy(
+      answer.code,
+      box.includeFiles,
+      contents,
+      Object.fromEntries(Object.entries(ctx.starters).map(([n, f]) => [n, f.content])),
+    ).length === 0) {
+      // The run page refuses unchanged starter code before any AI call, unless
+      // the answer edited the activity files that code uses.
       return {
         ...att,
         accepted: false,

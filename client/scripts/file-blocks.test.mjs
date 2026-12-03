@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  editedFilesUsedBy,
   fileLanguage,
   fileResponseKey,
   isFileResponseKey,
@@ -35,4 +36,25 @@ test('picks a highlighting language from the extension', () => {
   assert.equal(fileLanguage('helpers.py'), 'python');
   assert.equal(fileLanguage('data.txt'), null);
   assert.equal(fileLanguage('Makefile'), null);
+});
+
+test('editedFilesUsedBy finds edited files the code box uses', () => {
+  const starters = { 'account.h': 'class A {};', 'account.cpp': 'int x;', 'notes.txt': 'hi' };
+  const code = '#include "account.h"\nint main() {}';
+
+  // Nothing edited.
+  assert.deepEqual(editedFilesUsedBy(code, ['account.cpp'], { ...starters }, starters), []);
+
+  // Header named in the code and the \include file both count.
+  const current = { ...starters, 'account.h': 'class A { int id; };', 'account.cpp': 'int x; int y;' };
+  assert.deepEqual(editedFilesUsedBy(code, ['account.cpp'], current, starters).sort(), ['account.cpp', 'account.h']);
+
+  // An edited file the box does not use does not count.
+  assert.deepEqual(editedFilesUsedBy(code, [], { ...starters, 'notes.txt': 'changed' }, starters), []);
+
+  // Whitespace-only changes do not count.
+  assert.deepEqual(editedFilesUsedBy(code, [], { ...starters, 'account.h': 'class A {};   \n' }, starters), []);
+
+  // Missing arguments are safe.
+  assert.deepEqual(editedFilesUsedBy('', null), []);
 });

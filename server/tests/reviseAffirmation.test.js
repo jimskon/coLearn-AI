@@ -47,3 +47,10 @@ test('hints may not offer the right answer as one of the choices', async () => {
   assert.match(rule, /one of two or more options/);
   assert.match(rule, /point to something the student can examine or try/);
 });
+
+test('revise may not ask for something the answer already states', async () => {
+  const { sys } = await buildStudentResponsePrompt({ ...BASE });
+  const rule = sys.split('\n').find((line) => line.startsWith('ALREADY-MET RULE')) || '';
+  assert.match(rule, /already states that idea anywhere, in any wording, order, or notation/);
+  assert.match(rule, /return decision=accepted/);
+});

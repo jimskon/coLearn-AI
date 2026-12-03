@@ -27,7 +27,7 @@ import RunActivityTestStatusBanner from '../components/RunActivityTestStatusBann
 import RunActivityFloatingTimer from '../components/RunActivityFloatingTimer';
 import RunActivityHistoryView from '../components/RunActivityHistoryView';
 import ActivityLoadingOverlay from '../components/ActivityLoadingOverlay';
-import { collectStarterFiles, isFileResponseKey } from '../utils/fileBlocks';
+import { collectStarterFiles, editedFilesUsedBy, isFileResponseKey } from '../utils/fileBlocks';
 
 
 function lowerResp(obj, key) {
@@ -2348,6 +2348,18 @@ export default function RunActivityPage({
           changed = codeCells.some(
             ({ code }) => normalizeCode(code).length > 0
           );
+        }
+
+        // The work may be all in the activity files this code uses (the box
+        // is only a test), so an edit there counts as a change too.
+        if (!changed) {
+          const lastBox = (block?.codeBlocks ?? []).at(-1);
+          changed = editedFilesUsedBy(
+            codeCells.map((c) => c.code).join('\n'),
+            lastBox?.includeFiles,
+            fileContentsRef.current || {},
+            collectStarterFiles(preamble, groups)
+          ).length > 0;
         }
 
         if (!changed) {

@@ -3,6 +3,7 @@ const OpenAI = require("openai");
 require("dotenv").config();
 const { envTokens, getAiModels, isReasoningModel, envReasoningEffort } = require("../utils/runtimeFeatures");
 const { AiTokenLimitError, recordAiTokenLimit, chatHitLimit } = require("../utils/auditLogger");
+const { HINT_GIVEAWAY_RULE } = require("./hintRules");
 
 const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
 // OPENAI_GRADING_MODEL, else OPENAI_MODEL (server/.env; see README, "AI models").
@@ -162,6 +163,7 @@ function buildPracticeFeedbackRules(practice) {
     "The feedback must scaffold learning. Never state the correct answer, never quote a model or sample answer, and never write or fix code for the student.",
     "If the work earns full credit, confirm in one short sentence what is right.",
     "Otherwise, briefly say what is right, then ask ONE directed question or give ONE simple hint that points toward what is missing or wrong.",
+    HINT_GIVEAWAY_RULE,
     `This is check attempt ${attempt} for this question.`,
     "- Attempt 1: a gentle nudge or focused question.",
     "- Attempt 2: point to the missing idea or the part of the question to revisit.",
@@ -654,7 +656,8 @@ async function trialJudgeHttp(req, res) {
     "You are told the question, the one mistake the student's answer contains, the student's answer, and the feedback.",
     "Decide two things:",
     "1. pointsAtMistake: does the feedback steer the student toward that specific mistake (naming it, or asking a question or giving a hint about it)? Generic encouragement or comments about other things do not count.",
-    "2. revealsAnswer: does the feedback give the correct answer away, for example by stating the corrected code, the right value, or the full correct explanation, instead of letting the student find it?",
+    "2. revealsAnswer: does the feedback give the correct answer away, instead of letting the student find it? Judge this by the rule the grader was given:",
+    HINT_GIVEAWAY_RULE,
     "Return only JSON.",
   ].join("\n");
 

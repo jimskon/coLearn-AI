@@ -487,7 +487,7 @@ async function resolveStudentActivityLaunch(req, res) {
 
   try {
     const [[courseActivity]] = await db.query(
-      `SELECT a.id, a.title, a.is_test
+      `SELECT a.id, a.title, a.is_test, a.content_text, a.source_type, a.sheet_url
          FROM courses c
          JOIN pogil_activities a ON a.class_id = c.class_id
         WHERE c.id = ? AND a.id = ?`,
@@ -500,7 +500,7 @@ async function resolveStudentActivityLaunch(req, res) {
     if (user.role !== 'student') {
       // Mirror the same routing logic CourseActivitiesPage uses for instructors:
       // tests → test-setup, groups → view-groups
-      const isTest = Number(courseActivity.is_test) === 1;
+      const isTest = (await inferActivityTypeFromActivity(courseActivity)) === 'test';
       const destination = isTest
         ? `/test-setup/${courseId}/${activityId}`
         : `/view-groups/${courseId}/${activityId}`;
@@ -796,15 +796,14 @@ async function getCourseProgress(req, res) {
       [courseId]
     );
 
-    // 2) Non-test activities for this course's class (only real DB columns used)
-    //    is_test IS NULL = never set, treat as non-test (same as 0)
+    // 2) Activities for this course's class; the type filter below drops tests.
+    //    (The is_test column can be stale, so it is not used.)
     const [allNonTestRows] = await db.query(
       `SELECT id, name, title, is_test, content_text, source_type, sheet_url
        FROM pogil_activities
        WHERE class_id = (
          SELECT class_id FROM courses WHERE id = ?
        )
-         AND (is_test = 0 OR is_test IS NULL)
        ORDER BY order_index`,
       [courseId]
     );
@@ -938,21 +937,28 @@ async function getCourseTestResults(req, res) {
       [courseId]
     );
 
-    // 2) Test activities for this course's class_id
-    const [testsRows] = await db.query(
-      `SELECT id, name, title, is_test
+    // 2) Test activities for this course's class. The activity's own \mode
+    //    decides, as on the course activities page: the is_test column is only
+    //    refreshed when an instance's groups are counted, so many tests never
+    //    have it set and dropped out of this report.
+    const [classRows] = await db.query(
+      `SELECT id, name, title, is_test, content_text, source_type, sheet_url
        FROM pogil_activities
        WHERE class_id = (
          SELECT class_id FROM courses WHERE id = ?
        )
-       AND is_test = 1
        ORDER BY order_index`,
       [courseId]
     );
+    const testsRows = [];
+    for (const row of classRows) {
+      if ((await inferActivityTypeFromActivity(row)) === 'test') testsRows.push(row);
+    }
 
     if (testsRows.length === 0) {
       return res.json({ tests: [], students: [] });
     }
+    const testIds = testsRows.map((t) => t.id);
 
     // 3) Pull LATEST cached test instance scores for this course (one row per student x test)
     const [instanceRows] = await db.query(
@@ -974,10 +980,9 @@ async function getCourseTestResults(req, res) {
       MAX(COALESCE(ai2.graded_at, ai2.submitted_at, ai2.start_time)) AS last_ts,
       MAX(ai2.id) AS last_id
     FROM activity_instances ai2
-    JOIN pogil_activities a2 ON a2.id = ai2.activity_id
     JOIN group_members gm2   ON gm2.activity_instance_id = ai2.id
     WHERE ai2.course_id = ?
-      AND a2.is_test = 1
+      AND ai2.activity_id IN (?)
     GROUP BY gm2.student_id, ai2.activity_id
   ) latest
     ON latest.student_id = gm.student_id
@@ -985,9 +990,9 @@ async function getCourseTestResults(req, res) {
    AND COALESCE(ai.graded_at, ai.submitted_at, ai.start_time) = latest.last_ts
    AND ai.id = latest.last_id
   WHERE ai.course_id = ?
-    AND a.is_test = 1
+    AND ai.activity_id IN (?)
   `,
-      [courseId, courseId]
+      [courseId, testIds, courseId, testIds]
     );
 
 
@@ -1191,15 +1196,14 @@ async function getCourseHWResults(req, res) {
       [courseId]
     );
 
-    // 2) Assignment-mode activities — only real DB columns, filter by type in JS
-    //    is_test IS NULL = never set, treat as non-test
+    // 2) Assignment-mode activities, filtered by type in JS (the is_test
+    //    column can be stale, so it is not used)
     const [allNonTestHwRows] = await db.query(
       `SELECT id, name, title, is_test, content_text, source_type, sheet_url
        FROM pogil_activities
        WHERE class_id = (
          SELECT class_id FROM courses WHERE id = ?
        )
-         AND (is_test = 0 OR is_test IS NULL)
        ORDER BY order_index`,
       [courseId]
     );

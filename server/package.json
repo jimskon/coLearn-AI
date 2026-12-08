@@ -1,6 +1,6 @@
 {
   "name": "colearn-ai-server",
-  "version": "1.23.8",
+  "version": "1.23.9",
   "description": "Express API server for coLearn-AI",
   "main": "index.js",
   "scripts": {

@@ -3414,7 +3414,9 @@ async function submitTest(req, res) {
         const graded = await gradeTestQuestion({
           questionText: text,
           scores: gradingScores,
-          responseText: written,
+          // The client sends the table and the written answer together when a
+          // question asks for both; `written` alone is just the text box.
+          responseText: String(q.responseText || '').trim() || written,
           codeCells,
           outputText,
           rubric: gradingScores,

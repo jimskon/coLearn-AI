@@ -1610,6 +1610,16 @@ export default function RunActivityPage({
   } // <-- closes evaluateResponseWithAI
 
 
+  // What the AI grader reads for a question's written part. A question can ask
+  // for a table and a written answer together; both must reach the grader, not
+  // whichever one happens to be filled in first.
+  function combineTableAndText(baseAnswer, tableMarkdown) {
+    const text = String(baseAnswer || '').trim();
+    const table = String(tableMarkdown || '').trim();
+    if (text && table && text !== table) return `${table}\n\n### Written response\n\n${text}`;
+    return text || table;
+  }
+
   function buildMarkdownTableFromBlock(block, container) {
     if (!block.tableBlocks?.length) return '';
     let result = '';
@@ -1832,13 +1842,14 @@ export default function RunActivityPage({
         // Store main response for this question under its qid
         answers[qid] = finalResponse;
       }
+      const gradedResponse = combineTableAndText(baseAnswer, tableMarkdown);
 
       // 6) Push question object for gradeTestQuestion
       questions.push({
         qid,
         questionText,
         scores: block.scores || {},
-        responseText: finalResponse,
+        responseText: gradedResponse,
         codeCells,
         outputText,
         // rubric: block.scores || {}, // optional; gradeTestQuestion already falls back to scores
@@ -2718,7 +2729,7 @@ export default function RunActivityPage({
         v: aiInput, // includes table markdown snapshot if used
       });
       if (block.hasTableResponse && tableHasInput) {
-        aiInput = tableMarkdown;
+        aiInput = combineTableAndText(baseAnswer, tableMarkdown);
       }
 
       // If nothing at all was entered → required
@@ -2737,8 +2748,10 @@ export default function RunActivityPage({
       }
 
 
-      // Save the main answer (text or table) to DB payload
-      answers[qid] = aiInput;   // saves text OR table snapshot consistently
+      // Save the main answer to the DB payload: the written text, or the table
+      // snapshot when there is no text. The grader gets both (aiInput), but the
+      // text box must not be overwritten with the table.
+      answers[qid] = baseAnswer || aiInput;
 
       // ---- AI evaluation (sticky-accepted / temporary-needsRevision) ----
       let accepted = true;
@@ -3132,6 +3145,14 @@ export default function RunActivityPage({
 
         answers[qid] = responseText;
 
+        // Table cells, so the regrade keeps them and the grader sees the table.
+        const tableKeys = Object.keys(existingAnswers || {})
+          .filter((k) => k.startsWith(`${qid}table`) && String(existingAnswers?.[k]?.response ?? '').trim());
+        tableKeys.forEach((k) => { answers[k] = String(existingAnswers[k].response); });
+        const gradedResponse = tableKeys.length
+          ? combineTableAndText(responseText, buildMarkdownTableFromBlock(block, document))
+          : responseText;
+
         const codeCells = codeKeys
           .map((k) => {
             const code = String(existingAnswers?.[k]?.response ?? '');
@@ -3139,7 +3160,7 @@ export default function RunActivityPage({
           })
           .filter((c) => c.code.trim() !== '');
 
-        questions.push({ qid, questionText, scores: block.scores || {}, responseText, codeCells, outputText });
+        questions.push({ qid, questionText, scores: block.scores || {}, responseText: gradedResponse, codeCells, outputText });
       }
       // The student's saved \file copies; without them the grader sees the starters.
       addSavedFileAnswers(answers);

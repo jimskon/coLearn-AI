@@ -10,6 +10,7 @@
  * tests can use it directly.
  */
 const grammar = require('./activityGrammar.cjs');
+const { collapseBracedCommands } = require('./collapseBracedCommands.cjs');
 
 const QUESTION_TYPES = new Set(grammar.ENUMS.questiontype);
 
@@ -31,7 +32,8 @@ function braceArgs(line) {
  * }}
  */
 function extractActivityResearchMeta(source) {
-  const lines = Array.isArray(source) ? source : String(source || '').split(/\r?\n/);
+  // Join multi-line commands as the page does, so a two-line answer key counts.
+  const lines = collapseBracedCommands(Array.isArray(source) ? source : String(source || '').split(/\r?\n/));
 
   const questions = new Map();
   const groups = [];

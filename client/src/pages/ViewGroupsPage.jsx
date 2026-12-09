@@ -1032,7 +1032,12 @@ export default function ViewGroupsPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {groups.map((group) => {
+                  {/* One student per row, listed by email address (A to Z). */}
+                  {[...groups]
+                    .sort((a, b) =>
+                      String(a.members?.[0]?.email || '').localeCompare(
+                        String(b.members?.[0]?.email || ''), undefined, { sensitivity: 'base' }))
+                    .map((group) => {
                     const isComplete = isCompleteFromInstanceRow(group);
                     const instanceId = Number(group.instance_id);
                     const student = (group.members || [])[0];

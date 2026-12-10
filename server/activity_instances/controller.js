@@ -10,6 +10,7 @@ const { deleteAbandonedInstances } = require('../utils/emptyInstances');
 const { parseScoreSpec } = require('./scoreSpec');
 const { randomUUID } = require('crypto');
 const { isFileResponseKey } = require('../utils/questionId');
+const { parseTestQuestionsFromLines, redactMultipleChoiceAnswers } = require('./testQuestions');
 const { filterAccessibleCourses } = require('../research/access');
 const { ensureEndedAtSchema, instanceEndedAt, rejectIfEnded } = require('../utils/instanceEnded');
 const { TURN_REASONS, recordTurnChange, recordInstructorForceAdvance, recordPauseChange, recordPresenceChange } = require('../utils/turnEvents');
@@ -111,149 +112,6 @@ function countQuestionGroups(lines = []) {
   return count > 0 ? count : 1;
 }
 
-function parseTestQuestionsFromLines(lines) {
-  const questions = [];
-  let currentQuestion = null;
-  let currentMultipleChoice = null;
-
-  const finishMultipleChoice = () => {
-    if (!currentQuestion || !currentMultipleChoice) return;
-    const selectionMode = currentMultipleChoice.selectionMode === 'multiple' ? 'multiple' : 'single';
-    const correctAnswer = selectionMode === 'multiple'
-      ? ''
-      : String(currentMultipleChoice.correctAnswer || '').trim();
-    const choices = Array.isArray(currentMultipleChoice.choices)
-      ? currentMultipleChoice.choices
-          .map((choice) => ({
-            value: String(choice?.value ?? '').trim(),
-            content: String(choice?.content ?? '').trim(),
-            points: Number.isInteger(choice?.points) ? choice.points : null,
-          }))
-          .filter((choice) => !!choice.value)
-      : [];
-
-    const hasChoiceScores = choices.some((choice) => choice.points !== null);
-    currentQuestion.multipleChoice = {
-      correctAnswer,
-      selectionMode,
-      choices,
-      hasChoiceScores,
-      maxChoicePoints: hasChoiceScores
-        ? Math.max(0, ...choices.map((choice) => Number(choice.points) || 0))
-        : 0,
-    };
-    currentMultipleChoice = null;
-  };
-
-  const finishQuestion = () => {
-    if (!currentQuestion) return;
-    if (currentMultipleChoice) finishMultipleChoice();
-    currentQuestion.questionText = String(currentQuestion.questionText || '').trim();
-    if (currentQuestion.multipleChoice?.hasChoiceScores && !currentQuestion.scores?.response) {
-      currentQuestion.scores.response = {
-        points: currentQuestion.multipleChoice.maxChoicePoints,
-      };
-    }
-    questions.push(currentQuestion);
-    currentQuestion = null;
-  };
-
-  for (const rawLine of Array.isArray(lines) ? lines : []) {
-    const raw = String(rawLine ?? '');
-    const trimmed = raw.trim();
-
-    if (!trimmed) {
-      if (currentQuestion && !currentMultipleChoice) {
-        currentQuestion.questionText = currentQuestion.questionText
-          ? `${currentQuestion.questionText}\n`
-          : '';
-      }
-      continue;
-    }
-
-    if (trimmed.startsWith('\\question{')) {
-      finishQuestion();
-      const match = trimmed.match(/^\\question\{([\s\S]*?)\}\s*$/);
-      currentQuestion = {
-        questionText: String(match?.[1] || '').trim(),
-        scores: {},
-        multipleChoice: null,
-        sampleResponses: [],
-        feedbackPrompt: '',
-      };
-      continue;
-    }
-
-    if (!currentQuestion) {
-      continue;
-    }
-
-    if (currentMultipleChoice) {
-      if (trimmed === '\\endmultiplechoice') {
-        finishMultipleChoice();
-        continue;
-      }
-
-      const choiceMatch = trimmed.match(/^\\choice\{([\s\S]*?)\}(?:\\?\{(\d+)\})?\s*$/);
-      if (choiceMatch) {
-        currentMultipleChoice.choices.push({
-          value: String(choiceMatch[1] || '').trim(),
-          content: String(choiceMatch[1] || '').trim(),
-          points: choiceMatch[2] === undefined ? null : Number.parseInt(choiceMatch[2], 10),
-        });
-      }
-      continue;
-    }
-
-    if (trimmed.startsWith('\\multiplechoice')) {
-      const match = trimmed.match(/^\\multiplechoice\{([\s\S]*?)\}\s*$/);
-      const value = String(match?.[1] || '').trim();
-      currentMultipleChoice = {
-        correctAnswer: value.toLowerCase() === 'multiple' ? '' : value,
-        selectionMode: value.toLowerCase() === 'multiple' ? 'multiple' : 'single',
-        choices: [],
-      };
-      continue;
-    }
-
-    const scoreMatch = trimmed.match(/^\\score\{([^}]*)\}/i);
-    if (scoreMatch) {
-      currentQuestion.scores = parseScoreSpec(scoreMatch[1]);
-      continue;
-    }
-
-    const sampleMatch = trimmed.match(/^\\sampleresponses\{([\s\S]*?)\}\s*$/i);
-    if (sampleMatch) {
-      currentQuestion.sampleResponses.push(String(sampleMatch[1] || '').trim());
-      continue;
-    }
-
-    const feedbackPromptMatch = trimmed.match(/^\\feedbackprompt\{([\s\S]*?)\}\s*$/i);
-    if (feedbackPromptMatch) {
-      currentQuestion.feedbackPrompt = String(feedbackPromptMatch[1] || '').trim();
-      continue;
-    }
-
-    if (trimmed === '\\endquestion') {
-      finishQuestion();
-      continue;
-    }
-
-    if (trimmed.startsWith('\\questiongroup{') || trimmed.startsWith('\\endquestiongroup')) {
-      continue;
-    }
-
-    if (!trimmed.startsWith('\\end')) {
-      currentQuestion.questionText = currentQuestion.questionText
-        ? `${currentQuestion.questionText} ${trimmed}`
-        : trimmed;
-    }
-  }
-
-  finishQuestion();
-  return questions;
-}
-
 function appendReferenceAnswer(feedback, label, answer) {
   const reference = String(answer || '').trim();
   if (!reference) return String(feedback || '').trim();
@@ -285,14 +143,6 @@ function getTestReferenceAnswer(sourceQuestion = {}, maxResponsePoints = 0) {
 
   const sample = String(sourceQuestion?.sampleResponses?.[0] || '').trim();
   return sample ? { label: 'Reference answer', answer: sample } : null;
-}
-
-function redactMultipleChoiceAnswers(lines) {
-  return (Array.isArray(lines) ? lines : []).map((line) => {
-    const raw = String(line ?? '');
-    if (!raw.trim().startsWith('\\multiplechoice{')) return raw;
-    return raw.replace(/^(\s*\\multiplechoice\{)[\s\S]*?(\}\s*)$/, '$1$2');
-  });
 }
 
 async function syncTotalGroupsFromSource(conn, instanceId, activitySource, fallbackTotalGroups) {

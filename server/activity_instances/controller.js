@@ -580,6 +580,97 @@ async function clearResponsesForInstance(req, res) {
   }
 }
 
+// Practice tests: "Clear and retry". Wipes the student's answers, grades and
+// drafts for this instance and reopens it, so the whole practice test can be
+// taken again. Only for activities authored as \mode{practice}; students may
+// reset only an instance they belong to.
+async function resetPracticeAttempt(req, res) {
+  const instanceId = Number(req.params.instanceId);
+  if (!instanceId) return res.status(400).json({ error: 'Bad instance id' });
+  const userId = Number(req.user?.id);
+  const role = String(req.user?.role || '');
+  if (!userId) return res.status(401).json({ error: 'Not signed in' });
+
+  const conn = await db.getConnection();
+  try {
+    await ensureAssignmentDueSchema();
+    const [[inst]] = await conn.query(
+      `SELECT ai.course_id AS courseId, a.sheet_url, a.source_type, a.content_text, a.is_test
+         FROM activity_instances ai
+         JOIN pogil_activities a ON ai.activity_id = a.id
+        WHERE ai.id = ?`,
+      [instanceId]
+    );
+    if (!inst) return res.status(404).json({ error: 'Activity instance not found' });
+
+    const sourceLines = await loadActivitySourceLines(inst);
+    if (inferAuthoredModeFromLines(sourceLines) !== 'practice') {
+      return res.status(400).json({ error: 'Only practice tests can be cleared and retried.' });
+    }
+
+    if (role === 'student') {
+      const [[member]] = await conn.query(
+        `SELECT 1 AS ok FROM group_members WHERE activity_instance_id = ? AND student_id = ? LIMIT 1`,
+        [instanceId, userId]
+      );
+      if (!member) return res.status(403).json({ error: 'This is not your practice test.' });
+    } else {
+      const allowed = await filterAccessibleCourses(db, req.user, [inst.courseId]);
+      if (!allowed.length) return res.status(403).json({ error: 'No access to this course' });
+    }
+
+    await conn.beginTransaction();
+    const [del] = await conn.query(
+      `DELETE FROM responses WHERE activity_instance_id = ?`,
+      [instanceId]
+    );
+    await conn.query(
+      `DELETE FROM response_drafts WHERE activity_instance_id = ?`,
+      [instanceId]
+    );
+    await conn.query(
+      `UPDATE activity_instances
+          SET submitted_at    = NULL,
+              submitted_late  = 0,
+              graded_at       = NULL,
+              review_complete = 0,
+              reviewed_at     = NULL,
+              points_earned   = NULL,
+              points_possible = NULL,
+              progress_status = 'in_progress',
+              completed_groups = 0
+        WHERE id = ?`,
+      [instanceId]
+    );
+    await conn.commit();
+
+    global.emitInstanceState?.(instanceId, {
+      submitted_at: null,
+      submitted_late: 0,
+      graded_at: null,
+      review_complete: 0,
+      reviewed_at: null,
+      points_earned: null,
+      points_possible: null,
+      progress_status: 'in_progress',
+      completed_groups: 0,
+    });
+    await recordAuditEvent('practice_reset', {
+      req,
+      activityInstanceId: instanceId,
+      details: { clearedResponses: del.affectedRows || 0 },
+    });
+
+    return res.json({ ok: true, cleared: del.affectedRows || 0 });
+  } catch (e) {
+    try { await conn.rollback(); } catch (_) { /* not in a transaction */ }
+    console.error('resetPracticeAttempt error:', e);
+    return res.status(500).json({ error: 'Failed to clear the practice test' });
+  } finally {
+    conn.release();
+  }
+}
+
 // Record a student leaving the visible test page. The first loss is a warning;
 // the second instructs the browser to submit. The server owns the count so a
 // refresh cannot reset the rule.
@@ -3949,6 +4040,7 @@ module.exports = {
   recordLeave,
   reopenEndedInstance,
   clearResponsesForInstance,
+  resetPracticeAttempt,
   recordTestFocusLoss,
   deleteActivityInstance,
   getParsedActivityDoc,

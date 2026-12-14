@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef } from 'react';
-import { Alert, Badge, Button, ProgressBar, Spinner } from 'react-bootstrap';
+import { Alert, Badge, Button, Spinner } from 'react-bootstrap';
 import QuestionScorePanel from '../../components/QuestionScorePanel';
 import InfoBubble from '../../components/activity/InfoBubble';
 import { collectInfosForTarget } from '../../utils/parseSheet';
@@ -50,8 +50,8 @@ export default function RunActivityWorkspace({
   isTestMode,
   isAssignmentMode,
   isPracticeMode = false,
-  practiceCheckingQid = null,
-  handlePracticeCheck,
+  isResettingPractice = false,
+  handlePracticeReset,
   isCreatorTestRun,
   isStudent,
   isSubmitted,
@@ -380,12 +380,12 @@ export default function RunActivityWorkspace({
                   isAssessmentMode &&
                   isInstructor &&
                   isSubmitted;
+                // Practice tests behave like real tests: scores and feedback
+                // appear only after the whole test is submitted.
                 const showScorePanel =
                   isAssessmentMode &&
-                  (isSubmitted || (isPracticeMode && scores.hasAnyScore)) &&
+                  isSubmitted &&
                   (isInstructor || isStudent);
-                const showPracticeCheck =
-                  isPracticeMode && isStudent && canEditAnswers && scores.maxTotal > 0;
                 const canGradeQuestionPreviewForBlock = shouldShowQuestionGradePreview({
                   blockType: block.type,
                   canGradeQuestionPreview,
@@ -398,19 +398,6 @@ export default function RunActivityWorkspace({
                 return (
                   <div key={`group-${index}-block-${bIndex}`} className="mb-2">
                     {renderedBlock}
-
-                    {showPracticeCheck && (
-                      <div className="mt-2">
-                        <Button
-                          size="sm"
-                          variant="outline-primary"
-                          onClick={() => handlePracticeCheck(qid)}
-                          disabled={!!practiceCheckingQid}
-                        >
-                          {practiceCheckingQid === qid ? 'Checking…' : 'Check'}
-                        </Button>
-                      </div>
-                    )}
 
                     {canGradeQuestionPreviewForBlock && (
                       <div className="mt-2 d-flex flex-wrap gap-2 align-items-center">
@@ -591,30 +578,35 @@ export default function RunActivityWorkspace({
           </div>
         )}
 
-        {isPracticeMode && !isSandbox && overallTestTotals.max > 0 && (
+        {canSubmitAssignment && isPracticeMode && !isSandbox && isStudent && !isSubmitted && (
           <div className="mt-3">
-            <div className="d-flex justify-content-between small mb-1">
-              <strong>Your progress</strong>
-              <span>
-                {overallTestTotals.earned} / {overallTestTotals.max} points (
-                {Math.round((overallTestTotals.earned / overallTestTotals.max) * 100)}%)
-              </span>
-            </div>
-            <ProgressBar
-              now={(overallTestTotals.earned / overallTestTotals.max) * 100}
-              variant={overallTestTotals.earned >= overallTestTotals.max ? 'success' : 'primary'}
-            />
-            {canSubmitAssignment && isStudent && (
-              <div className="mt-2">
-                <Button onClick={() => handlePracticeCheck(null)} disabled={!!practiceCheckingQid}>
-                  {practiceCheckingQid === 'all'
-                    ? <><Spinner animation="border" size="sm" className="me-2" />Checking…</>
-                    : 'Check All'}
-                </Button>
-                <span className="text-muted small ms-2">Check your answers as often as you like.</span>
+            <Button onClick={() => handleSubmit(false)} disabled={isSubmitting}>
+              {isSubmitting ? <><Spinner animation="border" size="sm" className="me-2" />Grading…</> : 'Submit Practice Test'}
+            </Button>
+            <span className="text-muted small ms-2">
+              Grades the whole test. You'll see your score and feedback on every question, and you can clear it and try again.
+            </span>
+          </div>
+        )}
+
+        {isPracticeMode && !isSandbox && isStudent && isSubmitted && (
+          <Alert variant="info" className="mt-3">
+            {overallTestTotals.max > 0 && (
+              <div className="mb-2">
+                Practice test score:{' '}
+                <strong>{overallTestTotals.earned}/{overallTestTotals.max}</strong>{' '}
+                ({((overallTestTotals.earned / overallTestTotals.max) * 100).toFixed(1)}%)
               </div>
             )}
-          </div>
+            <Button
+              variant="outline-primary"
+              onClick={() => handlePracticeReset?.()}
+              disabled={isResettingPractice}
+            >
+              {isResettingPractice ? <><Spinner animation="border" size="sm" className="me-2" />Clearing…</> : 'Clear and Retry'}
+            </Button>
+            <span className="text-muted small ms-2">Erases your answers and score so you can take the practice test again.</span>
+          </Alert>
         )}
 
         {canSubmitAssignment && isAssignmentMode && !isPracticeMode && !isSandbox && isStudent && !isSubmitted && (

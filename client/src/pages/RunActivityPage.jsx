@@ -342,10 +342,11 @@ export default function RunActivityPage({
   const [activity, setActivity] = useState(null);
   const activityMode = activity?.meta?.mode || activity?.mode || 'group';
   const isPlaygroundMode = activityMode === 'demo' || activityMode === 'playground';
-  // Practice runs like an assignment, plus repeatable per-question checks.
+  // Practice runs like a test: submit the whole thing for a grade with
+  // feedback, then "Clear and Retry" to take it again.
   const isPracticeMode = activityMode === 'practice';
   const isAssignmentMode = activityMode === 'assignment' || isPracticeMode;
-  const [practiceCheckingQid, setPracticeCheckingQid] = useState(null);
+  const [isResettingPractice, setIsResettingPractice] = useState(false);
   const [gradingQuestionQid, setGradingQuestionQid] = useState(null);
   const [gradingAllQuestions, setGradingAllQuestions] = useState(false);
   const [questionGradePreviews, setQuestionGradePreviews] = useState({});
@@ -838,14 +839,13 @@ export default function RunActivityPage({
         if (b?.type !== 'question') continue;
         const qid = `${b.groupId}${b.id}`;
         const { hasAnyScore, earnedTotal, maxTotal } = getQuestionScores(qid, b);
-        // Practice counts unchecked questions toward the max, so the bar grows.
-        if (!hasAnyScore && !isPracticeMode) continue;
+        if (!hasAnyScore) continue;
         if (Number.isFinite(earnedTotal)) earned += earnedTotal;
         if (Number.isFinite(maxTotal)) max += maxTotal;
       }
     }
     return { earned, max };
-  }, [isTestMode, isAssignmentMode, isPracticeMode, groups, existingAnswers, activity?.submitted_at, activity?.points_earned, activity?.points_possible]);
+  }, [isTestMode, isAssignmentMode, groups, existingAnswers, activity?.submitted_at, activity?.points_earned, activity?.points_possible]);
 
   useEffect(() => {
     if (!DEBUG_FILES) return;
@@ -2208,10 +2208,11 @@ export default function RunActivityPage({
           }
         );
 
+        const kindLabel = isPracticeMode ? 'Practice test' : isAssignmentMode ? 'Lab' : 'Test';
         if (!res.ok) {
           const err = await res.json().catch(() => ({}));
           alert(
-          `${isAssignmentMode ? 'Lab' : 'Test'} submission failed: ${err.error || 'Unknown error submitting this activity.'
+          `${kindLabel} submission failed: ${err.error || 'Unknown error submitting this activity.'
             }`
           );
           setIsSubmitting(false);
@@ -2221,10 +2222,14 @@ export default function RunActivityPage({
         // console.log('[RUNDBG] after submit, about to reload', { loading: loadingRef.current, t: Date.now() });
         await loadActivity();
         //console.log('[RUNDBG] after submit, reload done');
-        alert(`${isAssignmentMode ? 'Lab' : 'Test'} submitted. Your answers have been recorded.`);
+        alert(
+          isPracticeMode
+            ? 'Practice test graded. Your score is at the top, and each question shows what you got right, what you missed, and why.'
+            : `${kindLabel} submitted. Your answers have been recorded.`
+        );
       } catch (err) {
         console.error('❌ Assessment submission failed:', err);
-        alert(`An error occurred submitting the ${isAssignmentMode ? 'lab' : 'test'}.`);
+        alert(`An error occurred submitting the ${isPracticeMode ? 'practice test' : isAssignmentMode ? 'lab' : 'test'}.`);
       } finally {
         setIsSubmitting(false);
       }
@@ -3235,54 +3240,31 @@ export default function RunActivityPage({
     }
   }
 
-  // Practice: grade one question (qid) or all of them (null) and save the
-  // result to history. Does not submit or lock the activity.
-  async function handlePracticeCheck(qid = null) {
-    if (practiceCheckingQid) return;
-    setPracticeCheckingQid(qid || 'all');
+  // Practice: "Clear and retry". Wipes this attempt (answers, grades, drafts)
+  // on the server, then reloads the page so no stale answers stay on screen.
+  async function handlePracticeReset() {
+    if (isResettingPractice) return;
+    const ok = window.confirm(
+      'Clear and retry?\n\nThis erases all of your answers and your score so you can take the practice test again from the start. This cannot be undone.'
+    );
+    if (!ok) return;
+    setIsResettingPractice(true);
     try {
-      const blocks = groups.flatMap((g) => [g.intro, ...(g.content || [])]);
-      const { answers, questions } = buildTestSubmissionPayload(blocks, document, existingAnswers);
-      addSavedFileAnswers(answers);
-
       const res = await fetch(
-        `${API_BASE_URL}/api/activity-instances/${instanceId}/submit-assignment`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          credentials: 'include',
-          body: JSON.stringify({ studentId: user.id, answers, questions, practice: true, qid }),
-        }
+        `${API_BASE_URL}/api/activity-instances/${instanceId}/practice-reset`,
+        { method: 'POST', credentials: 'include' }
       );
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        alert(`Check failed: ${data.error || 'Please try again.'}`);
+        alert(`Could not clear the practice test: ${data.error || 'Please try again.'}`);
+        setIsResettingPractice(false);
         return;
       }
-
-      setExistingAnswers((prev) => {
-        const next = { ...prev };
-        for (const q of data.questions || []) {
-          const values = {
-            CodeScore: q.codeScore,
-            CodeFeedback: q.codeFeedback,
-            RunScore: q.runScore,
-            RunFeedback: q.runFeedback,
-            ResponseScore: q.responseScore,
-            ResponseFeedback: q.responseFeedback,
-          };
-          for (const [suffix, value] of Object.entries(values)) {
-            const key = `${q.qid}${suffix}`;
-            next[key] = { ...(next[key] || {}), response: String(value ?? ''), type: 'text' };
-          }
-        }
-        return next;
-      });
+      window.location.reload();
     } catch (err) {
-      console.error('Practice check failed:', err);
-      alert('Check failed. Please try again.');
-    } finally {
-      setPracticeCheckingQid(null);
+      console.error('Practice reset failed:', err);
+      alert('Could not clear the practice test. Please try again.');
+      setIsResettingPractice(false);
     }
   }
 
@@ -3612,6 +3594,9 @@ export default function RunActivityPage({
         <RunActivityTestStatusBanner
           isTestMode={isTestMode}
           isAssignmentMode={isAssignmentMode}
+          isPracticeMode={isPracticeMode}
+          onPracticeReset={handlePracticeReset}
+          isResettingPractice={isResettingPractice}
           testWindow={testWindow}
           testLockState={testLockState}
           isStudent={isStudent}
@@ -3716,8 +3701,8 @@ export default function RunActivityPage({
             isTestMode={isTestMode}
             isAssignmentMode={isAssignmentMode}
             isPracticeMode={isPracticeMode}
-            practiceCheckingQid={practiceCheckingQid}
-            handlePracticeCheck={handlePracticeCheck}
+            isResettingPractice={isResettingPractice}
+            handlePracticeReset={handlePracticeReset}
             isStudent={isStudent}
             isSubmitted={isSubmitted}
             timeExpired={timeExpired}

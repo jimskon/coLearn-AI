@@ -34,6 +34,9 @@ router.post('/:instanceId/focus-loss', controller.recordTestFocusLoss);
 // endpoint so callers do not need to represent a lab as a test.
 router.post('/:instanceId/submit-assignment', controller.submitTest);
 
+// Practice tests: clear the student's attempt so they can take it again
+router.post('/:instanceId/practice-reset', controller.resetPracticeAttempt);
+
 // ✅ Get activity instance details
 router.get('/:id', controller.getActivityInstanceById);
 

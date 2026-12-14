@@ -1810,3 +1810,143 @@ test('first test focus loss warns and the second requires submission', async () 
   );
   assert.equal(Number(instance.test_focus_loss_count), 2);
 });
+
+const PRACTICE_SOURCE = [
+  '\\mode{practice}',
+  '\\questiongroup{Trivia}',
+  '\\question{What is the capital of Canada?}',
+  '\\multiplechoice{Ottawa}',
+  '\\choice{Toronto}',
+  '\\choice{Ottawa}',
+  '\\choice{Montreal}',
+  '\\endmultiplechoice',
+  '\\score{2,response}',
+  '\\endscore',
+  '\\endquestion',
+  '\\endquestiongroup',
+].join('\n');
+
+const PRACTICE_QUESTIONS = [
+  {
+    qid: '1a',
+    questionText: 'What is the capital of Canada?',
+    scores: { response: { points: 2 } },
+  },
+];
+
+async function createPracticeSetup({ sourceText = PRACTICE_SOURCE } = {}) {
+  const creator = await createUser('creator');
+  const student = await createUser('student');
+  const classId = await createClassRecord();
+  const courseId = await createCourse({ instructorId: creator.id, classId });
+  const activityId = await createActivity({
+    classId,
+    createdBy: creator.id,
+    sourceType: 'local',
+    contentText: sourceText,
+  });
+  const instanceId = await createInstance({ activityId, courseId, totalGroups: 1 });
+  await addGroupMember({ instanceId, studentId: student.id });
+  return { creator, student, courseId, activityId, instanceId };
+}
+
+test('practice submit grades the whole test and shows the answer on wrong questions', async () => {
+  const { student, instanceId } = await createPracticeSetup();
+
+  const response = await requestJson(student, `/api/activity-instances/${instanceId}/submit-assignment`, {
+    method: 'POST',
+    body: { studentId: student.id, answers: { '1a': 'Toronto' }, questions: PRACTICE_QUESTIONS },
+  });
+
+  assert.equal(response.status, 200);
+  assert.equal(response.body.ok, true);
+  assert.notEqual(response.body.practice, true);
+  assert.equal(response.body.earned, 0);
+  assert.equal(response.body.max, 2);
+  assert.match(String(response.body.questions[0].responseFeedback || ''), /Correct answer: Ottawa/);
+
+  const [[instance]] = await db.query(
+    `SELECT submitted_at, points_earned, points_possible, progress_status
+       FROM activity_instances WHERE id = ?`,
+    [instanceId]
+  );
+  assert.ok(instance.submitted_at, 'practice submit records submitted_at');
+  assert.equal(Number(instance.points_earned), 0);
+  assert.equal(Number(instance.points_possible), 2);
+  assert.equal(instance.progress_status, 'completed');
+});
+
+test('practice-reset clears answers, scores and drafts so the test can be retaken', async () => {
+  const { student, instanceId } = await createPracticeSetup();
+
+  const submitted = await requestJson(student, `/api/activity-instances/${instanceId}/submit-assignment`, {
+    method: 'POST',
+    body: { studentId: student.id, answers: { '1a': 'Ottawa' }, questions: PRACTICE_QUESTIONS },
+  });
+  assert.equal(submitted.status, 200);
+  assert.equal(submitted.body.earned, 2);
+
+  await db.query(
+    `INSERT INTO response_drafts (activity_instance_id, question_id, answered_by_user_id, response)
+     VALUES (?, ?, ?, ?)`,
+    [instanceId, '1a', student.id, 'Montreal']
+  );
+
+  const reset = await requestJson(student, `/api/activity-instances/${instanceId}/practice-reset`, {
+    method: 'POST',
+  });
+  assert.equal(reset.status, 200);
+  assert.equal(reset.body.ok, true);
+  assert.ok(reset.body.cleared > 0);
+
+  const [[{ responseCount }]] = await db.query(
+    'SELECT COUNT(*) AS responseCount FROM responses WHERE activity_instance_id = ?',
+    [instanceId]
+  );
+  const [[{ draftCount }]] = await db.query(
+    'SELECT COUNT(*) AS draftCount FROM response_drafts WHERE activity_instance_id = ?',
+    [instanceId]
+  );
+  assert.equal(Number(responseCount), 0);
+  assert.equal(Number(draftCount), 0);
+
+  const [[instance]] = await db.query(
+    `SELECT submitted_at, graded_at, points_earned, points_possible, progress_status
+       FROM activity_instances WHERE id = ?`,
+    [instanceId]
+  );
+  assert.equal(instance.submitted_at, null);
+  assert.equal(instance.graded_at, null);
+  assert.equal(instance.points_earned, null);
+  assert.equal(instance.points_possible, null);
+  assert.equal(instance.progress_status, 'in_progress');
+
+  // And the retake can be submitted again.
+  const again = await requestJson(student, `/api/activity-instances/${instanceId}/submit-assignment`, {
+    method: 'POST',
+    body: { studentId: student.id, answers: { '1a': 'Ottawa' }, questions: PRACTICE_QUESTIONS },
+  });
+  assert.equal(again.status, 200);
+  assert.equal(again.body.earned, 2);
+});
+
+test('practice-reset refuses tests and labs that are not practice mode', async () => {
+  const { student, instanceId } = await createPracticeSetup({
+    sourceText: PRACTICE_SOURCE.replace('\\mode{practice}', '\\mode{test}'),
+  });
+
+  const reset = await requestJson(student, `/api/activity-instances/${instanceId}/practice-reset`, {
+    method: 'POST',
+  });
+  assert.equal(reset.status, 400);
+});
+
+test('practice-reset refuses a student who is not in the instance', async () => {
+  const { instanceId } = await createPracticeSetup();
+  const outsider = await createUser('student');
+
+  const reset = await requestJson(outsider, `/api/activity-instances/${instanceId}/practice-reset`, {
+    method: 'POST',
+  });
+  assert.equal(reset.status, 403);
+});

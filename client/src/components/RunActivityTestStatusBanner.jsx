@@ -1,11 +1,14 @@
 // client/src/components/RunActivityTestStatusBanner.jsx
 import React from 'react';
-import { Alert } from 'react-bootstrap';
+import { Alert, Button } from 'react-bootstrap';
 import { formatUtcToLocal, parseUtcDbDatetime } from '../utils/time';
 
 export default function RunActivityTestStatusBanner({
   isTestMode,
   isAssignmentMode = false,
+  isPracticeMode = false,
+  onPracticeReset = null,
+  isResettingPractice = false,
   testWindow,
   testLockState,
   isStudent,
@@ -23,6 +26,41 @@ export default function RunActivityTestStatusBanner({
   const possible = Number(score?.max);
   const hasScore = Number.isFinite(earned) && Number.isFinite(possible) && possible > 0;
   const percentage = hasScore ? ((earned / possible) * 100).toFixed(1) : null;
+
+  // Practice tests: take the whole test, submit for a grade with feedback,
+  // then optionally clear and retry. Never "pending instructor review".
+  if (isPracticeMode) {
+    if (!isStudent) return null;
+    if (!submittedAt) {
+      return (
+        <Alert variant="info" className="mt-2">
+          <strong>Practice test.</strong> Answer every question, then press{' '}
+          <strong>Submit Practice Test</strong> at the bottom to get your score and feedback. You can clear it and try again as many times as you like.
+        </Alert>
+      );
+    }
+    return (
+      <Alert variant="success" className="mt-2">
+        <div>
+          <strong>Practice test graded</strong>
+          <span className="text-muted"> · {formatUtcToLocal(submittedAt)}</span>
+        </div>
+        {hasScore ? <div className="mt-1">Score: <strong>{earned}/{possible}</strong> ({percentage}%)</div> : null}
+        <div className="small mt-1">Each question below shows what you got right, what you missed, and why.</div>
+        {onPracticeReset ? (
+          <Button
+            size="sm"
+            variant="outline-primary"
+            className="mt-2"
+            onClick={onPracticeReset}
+            disabled={isResettingPractice}
+          >
+            {isResettingPractice ? 'Clearing…' : 'Clear and Retry'}
+          </Button>
+        ) : null}
+      </Alert>
+    );
+  }
 
   if (isAssignmentMode) {
     const dueDate = assignmentDueAt ? parseUtcDbDatetime(assignmentDueAt) : null;

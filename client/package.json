@@ -1,7 +1,7 @@
 {
   "name": "colearn-ai-client",
   "type": "module",
-  "version": "1.23.10",
+  "version": "1.23.11",
   "scripts": {
     "dev": "vite",
     "start": "vite",
@@ -29,6 +29,6 @@
   },
   "devDependencies": {
     "@vitejs/plugin-react": "^4.0.0",
-    "vite": "^6.2.6"
+    "vite": "^6.4.6"
   }
 }

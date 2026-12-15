@@ -40,7 +40,7 @@ export default defineConfig(() => {
       __APP_GIT_BRANCH__: JSON.stringify(gitBranch),
     },
     server: {
-      host: true,
+      host: false,
       port: 3000,
     },
     build: {

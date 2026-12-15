@@ -18,6 +18,8 @@ const session = require('express-session');
 
 const app = express();                 // ✅ app is created FIRST
 const PORT = process.env.PORT || 4000;
+// nginx reaches the API on localhost; set LISTEN_HOST=0.0.0.0 only if it must be reachable directly.
+const HOST = process.env.LISTEN_HOST || '127.0.0.1';
 const aiRoutes = require('./ai/routes');
 
 require('./heartbeatCleaner');
@@ -257,6 +259,6 @@ io.on('connection', (socket) => {
 });
 
 
-server.listen(PORT, '0.0.0.0', () => {
-  console.log(`ITS server with Socket.IO running on port ${PORT}`);
+server.listen(PORT, HOST, () => {
+  console.log(`ITS server with Socket.IO running on ${HOST}:${PORT}`);
 });

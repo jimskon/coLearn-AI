@@ -11,6 +11,7 @@ const ACTIVITY = [
   '\\questiongroup{Group one}',
   '\\question{First question}',
   '\\questiontype{conceptual_explanation}',
+  '\\cognitivetag{mechanistic}',
   '\\endquestion',
   '\\question{Second question}',
   '\\endquestion',

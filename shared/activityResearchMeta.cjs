@@ -14,6 +14,7 @@ const { collapseBracedCommands } = require('./collapseBracedCommands.cjs');
 const { outlineActivity } = require('./questionEngine.cjs');
 
 const QUESTION_TYPES = new Set(grammar.ENUMS.questiontype);
+const COGNITIVE_TAGS = new Set(grammar.ENUMS.cognitivetag);
 
 function braceArgs(line) {
   const args = [];
@@ -26,7 +27,7 @@ function braceArgs(line) {
 /**
  * @param {string[]|string} source  activity markup (lines or text)
  * @returns {{
- *   questions: Map<string, {qid, groupNum, letter, sectionIndex, questionType, hasCode, isSurvey, source}>,
+ *   questions: Map<string, {qid, groupNum, letter, sectionIndex, questionType, cognitiveTag, hasCode, isSurvey, source}>,
  *   groups: Array<{groupNum, sectionIndex, intro}>,
  *   sections: Array<{index, title, minutes}>,
  *   plannedMinutes: number|null,
@@ -93,6 +94,12 @@ function extractActivityResearchMeta(source) {
       continue;
     }
 
+    if (/^\\cognitivetag\{/.test(line)) {
+      const value = String(braceArgs(line)[0] || '').trim().toLowerCase();
+      if (current && COGNITIVE_TAGS.has(value)) current.cognitiveTag = value;
+      continue;
+    }
+
     if (questionAtLine.has(lineNo)) {
       const engineQuestion = questionAtLine.get(lineNo);
       finishQuestion();
@@ -107,6 +114,7 @@ function extractActivityResearchMeta(source) {
         letter: engineQuestion.letter,
         sectionIndex,
         questionType: 'unknown',
+        cognitiveTag: 'unknown',
         hasCode: false,
         isSurvey: false,
         sourceLines: [String(raw ?? '')],
@@ -154,4 +162,4 @@ function extractActivityResearchMeta(source) {
   };
 }
 
-module.exports = { extractActivityResearchMeta, QUESTION_TYPES };
+module.exports = { extractActivityResearchMeta, QUESTION_TYPES, COGNITIVE_TAGS };

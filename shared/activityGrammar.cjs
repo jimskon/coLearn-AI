@@ -79,7 +79,7 @@
     ],
     question: [
       'responsemode', 'textresponse', 'sampleresponses',
-      'feedbackprompt', 'followupprompt', 'aimode', 'questiontype',
+      'feedbackprompt', 'followupprompt', 'aimode', 'questiontype', 'cognitivetag',
     ],
     ai: [
       'aimodel', 'aititle', 'aiprompt', 'aiguardrail', 'aicontext', 'aiinput',
@@ -96,8 +96,9 @@
   // `questiontype` (research category) is not in this list either: the
   // serializer handles it separately, keeping the original line verbatim (even
   // an unknown value) unless the inspector's Question Type control changes it.
+  // `cognitivetag` (research tag) has no inspector control: kept verbatim.
   const MANAGED_QUESTION_TAGS = SINGLETONS.question.filter(
-    (tag) => tag !== 'aimode' && tag !== 'questiontype'
+    (tag) => tag !== 'aimode' && tag !== 'questiontype' && tag !== 'cognitivetag'
   );
 
   // ---------------------------------------------------------------------------
@@ -131,6 +132,9 @@
       'code_writing', 'code_reading', 'output_prediction', 'debugging',
       'conceptual_explanation', 'application_problem_solving', 'reflection', 'other',
     ],
+    // Optional research tag for the kind of thinking a question asks for,
+    // alongside its type. Absent = 'unknown'.
+    cognitivetag: ['conceptual', 'mechanistic', 'applied', 'evaluative', 'other'],
   };
 
   // Comma-separated AI-evaluation flags. `aimode` may occur once in the

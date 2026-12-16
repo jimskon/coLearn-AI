@@ -394,6 +394,7 @@ function reconstructWithin({ instance, members = [], rows = [], events = [], sli
       groupNum: q.groupNum,
       sectionIndex: q.sectionIndex,
       questionType: q.questionType || 'unknown',
+      cognitiveTag: q.cognitiveTag || 'unknown',
       hasCode: !!q.hasCode,
       isSurvey: !!q.isSurvey,
       attempts,

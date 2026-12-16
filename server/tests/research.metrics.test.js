@@ -121,6 +121,22 @@ test('question-type breakdown uses tags and keeps untagged questions as unknown'
   );
 });
 
+test('cognitive-tag breakdown uses tags and keeps untagged questions as unknown', () => {
+  assert.deepEqual(RESULT.breakdowns.cognitiveTag.map((b) => b.key), ['mechanistic', 'unknown']);
+  const tagged = RESULT.breakdowns.cognitiveTag.find((b) => b.key === 'mechanistic');
+  assert.deepEqual(
+    [find(tagged.metrics, 'first_attempt_rejection_rate').numerator, find(tagged.metrics, 'first_attempt_rejection_rate').denominator],
+    [2, 3]
+  );
+});
+
+test('filters: cognitive tag', () => {
+  const tagged = applyFilters([runA], { groupSize: 'all', questionType: 'all', cognitiveTag: 'mechanistic' });
+  assert.deepEqual(tagged[0].rec.questions.map((q) => q.qid), ['1a']);
+  const untagged = applyFilters([runA], { groupSize: 'all', questionType: 'all', cognitiveTag: 'unknown' });
+  assert.deepEqual(untagged[0].rec.questions.map((q) => q.qid), ['1b']);
+});
+
 test('filters: group size and question type', () => {
   assert.equal(applyFilters([runA, runB, runC], { groupSize: '3', questionType: 'all' }).length, 1);
   const typed = applyFilters([runA], { groupSize: 'all', questionType: 'unknown' });

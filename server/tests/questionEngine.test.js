@@ -319,3 +319,17 @@ test('names in stored answer keys', () => {
     ['1a', '1b', '1s', '2ab']
   );
 });
+
+test('test questions: research tags are not part of the text the grader reads', () => {
+  const tq = parseTestQuestionsFromLines([
+    '\\questiongroup{G}',
+    '\\question{What does x hold?}',
+    '\\questiontype{code_reading}',
+    '\\cognitivetag{mechanistic}',
+    '\\endquestion',
+    '\\endquestiongroup',
+  ]);
+  assert.equal(tq.length, 1);
+  assert.doesNotMatch(tq[0].questionText, /questiontype|cognitivetag/);
+  assert.match(tq[0].questionText, /What does x hold\?/);
+});

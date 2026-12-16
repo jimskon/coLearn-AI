@@ -5,6 +5,11 @@ APP_DIR="${APP_DIR:-/opt/coLearn-AI}"
 
 cd "$APP_DIR"
 
+# Snapshot the database before anything changes, so a bad deploy can be undone.
+if [[ "${SKIP_BACKUP:-0}" != "1" && -x scripts/backup-db.sh ]]; then
+  BACKUP_TAG=pre-deploy APP_DIR="$APP_DIR" scripts/backup-db.sh
+fi
+
 if [[ "${SKIP_UPDATE:-0}" != "1" ]]; then
   git pull
 fi

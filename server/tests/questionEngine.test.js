@@ -254,3 +254,68 @@ test('question line helpers', () => {
   assert.equal(withQuestionName(withQuestionName(q, '3b'), null), q);
   assert.equal(withQuestionName('not a question', '3b'), 'not a question');
 });
+
+// ---- Naming questions in the author's text ----
+
+const { nameQuestions, namesInAnswerKeys } = require('../../shared/questionEngine.cjs');
+
+test('naming an unnamed activity keeps every key: names are the positions', () => {
+  const text = [
+    '\\questiongroup{One}',
+    '  \\question{First', 'over two lines}', '\\python', '\\question{not a question}', '\\endpython', '\\endquestion',
+    '\\question{Second}', '\\endquestion',
+    '\\endquestiongroup',
+    '\\questiongroup{Two}',
+    '\\question{Third}', '\\endquestion',
+    '\\endquestiongroup',
+  ].join('\n');
+  const before = outlineActivity(text).questions.map((q) => q.name);
+  const { text: named, assigned } = nameQuestions(text, { usedNames: ['1a', '2a', '7c'] });
+  assert.deepEqual(assigned, [{ line: 2, name: '1a' }, { line: 8, name: '1b' }, { line: 12, name: '2a' }]);
+  const lines = named.split('\n');
+  assert.equal(lines[1], '  \\question[1a]{First');
+  assert.equal(lines[4], '\\question{not a question}'); // inside code: untouched
+  assert.equal(lines.length, text.split('\n').length);
+  const after = outlineActivity(named);
+  assert.deepEqual(after.questions.map((q) => q.name), before);
+  assert.ok(after.questions.every((q) => q.named));
+  assert.deepEqual(after.issues, []);
+});
+
+test('a new question in a named activity gets a fresh, never-used name', () => {
+  const text = [
+    '\\questiongroup{One}',
+    '\\question[1a]{A}', '\\endquestion',
+    '\\question{New}', '\\endquestion',
+    '\\question[1c]{C}', '\\endquestion',
+    '\\endquestiongroup',
+  ].join('\n');
+  // 1b holds answers from a question that was removed: not reused.
+  const { text: named, assigned } = nameQuestions(text, { usedNames: ['1a', '1b', '1c'] });
+  assert.deepEqual(assigned, [{ line: 4, name: '1d' }]);
+  assert.deepEqual(outlineActivity(named).questions.map((q) => q.name), ['1a', '1d', '1c']);
+  assert.deepEqual(outlineActivity(named).issues, []);
+});
+
+test('naming leaves named questions alone, even bad or repeated ones', () => {
+  const text = '\\questiongroup{G}\n\\question[1a]{A}\n\\endquestion\n\\question[1a]{Copy}\n\\endquestion\n\\endquestiongroup';
+  assert.equal(nameQuestions(text).text, text);
+  assert.deepEqual(nameQuestions(text).assigned, []);
+});
+
+test('a position that is not a valid name gets a fresh one', () => {
+  const lines = ['\\questiongroup{G}'];
+  for (let i = 0; i < 27; i += 1) lines.push(`\\question{Q${i}}`, '\\endquestion');
+  lines.push('\\endquestiongroup');
+  const { assigned } = nameQuestions(lines.join('\n'));
+  assert.equal(assigned.length, 27);
+  assert.equal(assigned[25].name, '1z');
+  assert.equal(assigned[26].name, '1aa');
+});
+
+test('names in stored answer keys', () => {
+  assert.deepEqual(
+    namesInAnswerKeys(['1a', '1acode1', '1aFM', '1btable0cell0_1', '2ab', '2abS', '3state', 'attempt:2', 'testTotalScore', '1sS', 'file:x.py']),
+    ['1a', '1b', '1s', '2ab']
+  );
+});

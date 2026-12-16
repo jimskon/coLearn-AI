@@ -44,6 +44,7 @@ import markupValidator from '../../../shared/activityMarkupValidation.cjs';
 import codeBlockFamilies from '../../../shared/codeBlockFamilies.cjs';
 import activityStructureDiff from '../../../shared/activityStructureDiff.cjs';
 import activityGrammar from '../../../shared/activityGrammar.cjs';
+import questionEngine from '../../../shared/questionEngine.cjs';
 import llmRevisionPrimer from '../../../shared/llmRevisionPrimer.cjs';
 import { QUESTION_TYPE_OPTIONS } from '../utils/questionTypes';
 
@@ -740,6 +741,27 @@ export default function CreatorWorkbenchPage() {
     revision: useRef(null),
   };
   const effectiveClassId = classId || activity?.class_id;
+
+  // Question names that already hold stored answers in some run of this
+  // activity. New questions never get one (see nameQuestionsForEdit).
+  const [usedQuestionNames, setUsedQuestionNames] = useState([]);
+  useEffect(() => {
+    if (!activity?.id || !effectiveClassId) return undefined;
+    let cancelled = false;
+    fetch(`${API_BASE_URL}/api/classes/${effectiveClassId}/creator-draft/${activity.id}/question-names`, { credentials: 'include' })
+      .then((res) => (res.ok ? res.json() : { usedNames: [] }))
+      .then((data) => { if (!cancelled) setUsedQuestionNames(Array.isArray(data?.usedNames) ? data.usedNames : []); })
+      .catch(() => { if (!cancelled) setUsedQuestionNames([]); });
+    return () => { cancelled = true; };
+  }, [activity?.id, effectiveClassId]);
+
+  // Name questions around an edit that adds, moves or removes them. Before the
+  // edit, an unnamed activity is named by position (no stored answer's key
+  // changes); after it, any new question gets a fresh name that no question
+  // has used. From then on moving questions never moves their answers. Only
+  // question lines change, in place, so source line numbers stay valid.
+  const nameQuestionsForEdit = (text) => questionEngine.nameQuestions(text, { usedNames: usedQuestionNames }).text;
+  const NAMED_NOTICE = ' Questions are now named (\\question[1a]{...}) so their answers stay with them when they move.';
   const editLockedByAnotherUser = editLease.status === 'locked';
   const activeBlocks = proposal?.blocks || blocks;
   const activeIssues = proposal?.issues || parseIssues;
@@ -811,20 +833,21 @@ export default function CreatorWorkbenchPage() {
     const sourceMeta = block?.sourceMeta;
     if (!sourceMeta?.questionLine || !sourceMeta?.endQuestionLine) return;
 
-    const lines = String(rawText || '').split('\n');
+    const baseText = nameQuestionsForEdit(rawText);
+    const lines = String(baseText || '').split('\n');
     const insertionIndex = placement === 'before'
       ? sourceMeta.questionLine - 1
       : sourceMeta.endQuestionLine;
     const nextText = [...lines];
     nextText.splice(insertionIndex, 0, ...getStarterQuestionLines(questionType));
-    const nextSource = nextText.join('\n');
+    const nextSource = nameQuestionsForEdit(nextText.join('\n'));
     const parsed = compileText(nextSource);
 
     recordVisualEdit('adding a question');
     setRawText(nextSource);
     setSandboxUrl('');
     selectInsertedQuestion(parsed, insertionIndex + 1);
-    setNotice('Added a new question. Use the Question Panel to edit it.');
+    setNotice(`Added a new question. Use the Question Panel to edit it.${baseText !== rawText ? NAMED_NOTICE : ''}`);
     setTimeout(() => setNotice(''), 2400);
   }
 
@@ -838,7 +861,8 @@ export default function CreatorWorkbenchPage() {
 
     if (!Number.isFinite(insertionIndex) || insertionIndex < 0) return;
 
-    const lines = String(rawText || '').split('\n');
+    const baseText = nameQuestionsForEdit(rawText);
+    const lines = String(baseText || '').split('\n');
     const nextText = [...lines];
     nextText.splice(
       insertionIndex,
@@ -847,14 +871,14 @@ export default function CreatorWorkbenchPage() {
       ...getStarterQuestionLines(questionType),
       '\\endquestiongroup'
     );
-    const nextSource = nextText.join('\n');
+    const nextSource = nameQuestionsForEdit(nextText.join('\n'));
     const parsed = compileText(nextSource);
 
     recordVisualEdit('adding a question group');
     setRawText(nextSource);
     setSandboxUrl('');
     selectInsertedQuestion(parsed, insertionIndex + 2);
-    setNotice('Added a new question group. Use the Question Panel to edit its starter question.');
+    setNotice(`Added a new question group. Use the Question Panel to edit its starter question.${baseText !== rawText ? NAMED_NOTICE : ''}`);
     setTimeout(() => setNotice(''), 2400);
   }
 
@@ -1797,17 +1821,29 @@ export default function CreatorWorkbenchPage() {
 
   const acceptProposal = async () => {
     if (!proposal?.text || hasProposalErrors) return;
+    // A named activity must stay named: a revision that dropped every name
+    // would put answers back on positions, under the wrong questions. Any
+    // question the revision added gets a fresh name.
+    const isNamed = (text) => questionEngine.outlineActivity(text).questions.some((q) => q.named);
+    let acceptedText = proposal.text;
+    if (isNamed(rawText)) {
+      if (!isNamed(proposal.text)) {
+        setError('Revision not applied: it dropped the question names (\\question[1a]{...}) that keep students\' answers attached. Ask for the revision again, keeping the names.');
+        return;
+      }
+      acceptedText = nameQuestionsForEdit(proposal.text);
+    }
     // The path that carried the risk: a whole-draft revision replaces every
     // line, so anything the model quietly dropped goes with it.
-    if (!confirmStructuralRemovals(rawText, proposal.text, 'accepting this revision')) {
+    if (!confirmStructuralRemovals(rawText, acceptedText, 'accepting this revision')) {
       setError('Revision not applied. Nothing was removed.');
       return;
     }
     try {
       setError('');
-      await saveSource(proposal.text);
-      setRawText(proposal.text);
-      compileText(proposal.text);
+      await saveSource(acceptedText);
+      setRawText(acceptedText);
+      compileText(acceptedText);
       setMessages((prev) => [...prev, { role: 'assistant', text: 'Revision accepted and saved.' }]);
       setProposal(null);
     } catch (err) {
@@ -1899,7 +1935,26 @@ export default function CreatorWorkbenchPage() {
     );
   };
 
-  const applyVisualSource = (nextText, label) => {
+  // The quick fix for a question typed without a name into a named activity.
+  const nameUnnamedQuestions = () => {
+    if (proposal || editLockedByAnotherUser) return;
+    const nextText = nameQuestionsForEdit(rawText);
+    if (nextText === rawText) return;
+    recordVisualEdit('naming questions');
+    setRawText(nextText);
+    setSandboxUrl('');
+    compileText(nextText);
+    setNotice('Named the questions that had no name.');
+    setTimeout(() => setNotice(''), 2400);
+  };
+  const hasUnnamedQuestions = activeIssues.some((issue) => issue.code === 'unnamed');
+
+  const applyVisualSource = (proposedText, label) => {
+    // In a named activity, a question this change adds (an AI revision, say)
+    // gets a fresh name here.
+    const nextText = questionEngine.outlineActivity(proposedText).questions.some((q) => q.named)
+      ? nameQuestionsForEdit(proposedText)
+      : proposedText;
     const validation = validateActivityMarkup(nextText);
     if (!validation.valid) {
       const first = validation.issues[0];
@@ -2158,7 +2213,9 @@ export default function CreatorWorkbenchPage() {
 
     if (!skipConfirmation && !window.confirm('Remove this question group and every question in it?')) return;
 
-    const lines = String(rawText || '').split('\n');
+    // Name first: removing a group would otherwise renumber every later group.
+    const baseText = nameQuestionsForEdit(rawText);
+    const lines = String(baseText || '').split('\n');
     lines.splice(startLine - 1, endLine - startLine + 1);
     const nextText = lines.join('\n');
     recordVisualEdit('removing a question group');
@@ -2166,7 +2223,7 @@ export default function CreatorWorkbenchPage() {
     setSandboxUrl('');
     setSelectedPreviewKey('');
     compileText(nextText);
-    setNotice('Removed question group.');
+    setNotice(`Removed question group.${baseText !== rawText ? NAMED_NOTICE : ''}`);
     setTimeout(() => setNotice(''), 2400);
   };
 
@@ -2186,7 +2243,9 @@ export default function CreatorWorkbenchPage() {
 
     if (!window.confirm('Remove this question?')) return;
 
-    const lines = String(rawText || '').split('\n');
+    // Name first: removing a question would otherwise reletter the rest.
+    const baseText = nameQuestionsForEdit(rawText);
+    const lines = String(baseText || '').split('\n');
     lines.splice(sourceMeta.questionLine - 1, sourceMeta.endQuestionLine - sourceMeta.questionLine + 1);
     const nextText = lines.join('\n');
     recordVisualEdit('removing a question');
@@ -2194,7 +2253,7 @@ export default function CreatorWorkbenchPage() {
     setSandboxUrl('');
     setSelectedPreviewKey('');
     compileText(nextText);
-    setNotice('Removed question.');
+    setNotice(`Removed question.${baseText !== rawText ? NAMED_NOTICE : ''}`);
     setTimeout(() => setNotice(''), 2400);
   };
 
@@ -2207,18 +2266,19 @@ export default function CreatorWorkbenchPage() {
     if (!target || !sourceMeta?.questionLine || !sourceMeta?.endQuestionLine
       || !targetMeta?.questionLine || !targetMeta?.endQuestionLine) return;
 
-    const nextText = swapSourceRanges(rawText,
+    const baseText = nameQuestionsForEdit(rawText);
+    const nextText = swapSourceRanges(baseText,
       { startLine: sourceMeta.questionLine, endLine: sourceMeta.endQuestionLine },
       { startLine: targetMeta.questionLine, endLine: targetMeta.endQuestionLine },
     );
-    if (nextText === rawText) return;
+    if (nextText === baseText) return;
 
     const parsed = compileText(nextText);
     recordVisualEdit(`moving a question ${direction < 0 ? 'up' : 'down'}`);
     setRawText(nextText);
     setSandboxUrl('');
     selectMovedQuestion(parsed, targetMeta.questionLine);
-    setNotice(`Moved question ${direction < 0 ? 'up' : 'down'}.`);
+    setNotice(`Moved question ${direction < 0 ? 'up' : 'down'}.${baseText !== rawText ? NAMED_NOTICE : ''}`);
     setTimeout(() => setNotice(''), 1800);
   };
 
@@ -2231,18 +2291,19 @@ export default function CreatorWorkbenchPage() {
     if (!target || !sourceMeta?.groupLine || !sourceMeta?.endGroupLine
       || !targetMeta?.groupLine || !targetMeta?.endGroupLine) return;
 
-    const nextText = swapSourceRanges(rawText,
+    const baseText = nameQuestionsForEdit(rawText);
+    const nextText = swapSourceRanges(baseText,
       { startLine: sourceMeta.groupLine, endLine: sourceMeta.endGroupLine },
       { startLine: targetMeta.groupLine, endLine: targetMeta.endGroupLine },
     );
-    if (nextText === rawText) return;
+    if (nextText === baseText) return;
 
     const parsed = compileText(nextText);
     recordVisualEdit(`moving a question group ${direction < 0 ? 'up' : 'down'}`);
     setRawText(nextText);
     setSandboxUrl('');
     selectMovedQuestionGroup(parsed, targetMeta.groupLine);
-    setNotice(`Moved question group ${direction < 0 ? 'up' : 'down'} within this section.`);
+    setNotice(`Moved question group ${direction < 0 ? 'up' : 'down'} within this section.${baseText !== rawText ? NAMED_NOTICE : ''}`);
     setTimeout(() => setNotice(''), 1800);
   };
 
@@ -3641,6 +3702,11 @@ export default function CreatorWorkbenchPage() {
                 </span>
               </div>
               <div className="d-flex gap-2 flex-shrink-0">
+                {hasUnnamedQuestions && !proposal ? (
+                  <Button size="sm" variant="primary" onClick={nameUnnamedQuestions} disabled={editLockedByAnotherUser}>
+                    Name Questions
+                  </Button>
+                ) : null}
                 <Button size="sm" variant="outline-secondary" onClick={() => setRightMode('edit')}>
                   Open Source
                 </Button>

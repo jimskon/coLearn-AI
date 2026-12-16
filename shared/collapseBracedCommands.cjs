@@ -22,31 +22,45 @@ function braceDelta(s) {
  * @returns {string[]} lines, with each multi-line braced command joined by "\n"
  */
 function collapseBracedCommands(rawLines) {
-  const out = [];
+  return collapseWithStarts(rawLines).lines;
+}
+
+/**
+ * As collapseBracedCommands, and also where each joined line starts:
+ * starts[i] is the index in rawLines of joined line i's first line. Used to
+ * edit the author's text at a line found in the joined lines.
+ * @param {string[]} rawLines
+ * @returns {{lines: string[], starts: number[]}}
+ */
+function collapseWithStarts(rawLines) {
+  const lines = [];
+  const starts = [];
   let buf = null;
   let depth = 0;
 
-  for (const raw of Array.isArray(rawLines) ? rawLines : []) {
-    const line = String(raw ?? '');
+  const list = Array.isArray(rawLines) ? rawLines : [];
+  for (let i = 0; i < list.length; i += 1) {
+    const line = String(list[i] ?? '');
     if (buf === null) {
+      starts.push(i);
       if (TAG_START.test(line)) {
         buf = line;
         depth = braceDelta(line);
-        if (depth <= 0) { out.push(buf); buf = null; }
+        if (depth <= 0) { lines.push(buf); buf = null; }
       } else {
-        out.push(line);
+        lines.push(line);
       }
     } else {
       buf += '\n' + line;
       depth += braceDelta(line);
-      if (depth <= 0) { out.push(buf); buf = null; }
+      if (depth <= 0) { lines.push(buf); buf = null; }
     }
   }
-  if (buf !== null) out.push(buf); // unclosed: let the reader report it
-  return out;
+  if (buf !== null) lines.push(buf); // unclosed: let the reader report it
+  return { lines, starts };
 }
 
-const api = { collapseBracedCommands, TAG_START };
+const api = { collapseBracedCommands, collapseWithStarts, TAG_START };
 // CommonJS for the server; a global for the browser, like the other shared
 // modules (the page reads the question engine, which needs this).
 if (typeof module === 'object' && module.exports) module.exports = api;

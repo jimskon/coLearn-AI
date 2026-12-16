@@ -867,6 +867,7 @@ export function parseSheetToBlocks(lines, options = {}) {
   const questionAtLine = new Map(questionOutline.questions.map((q) => [q.line, q]));
   for (const nameIssue of questionOutline.issues.filter((i) => i.kind === 'name')) {
     pushIssue(nameIssue.level, nameIssue.line, nameIssue.message, lines[nameIssue.line - 1] || null);
+    issues[issues.length - 1].code = nameIssue.code; // e.g. 'unnamed': the editor offers to name it
   }
   const normalizeMode = (rawMode) => {
     const mode = String(rawMode || '').trim().toLowerCase();

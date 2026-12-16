@@ -93,7 +93,8 @@
    *   questions: Array<{name:string, named:boolean, positionalName:string,
    *     group:number, letter:string, line:number, inGroup:boolean,
    *     codeCells:Array<{index:number, lang:string}>, tables:number}>,
-   *   issues: Array<{level:string, line:number, message:string, kind?:'name'}>
+   *   issues: Array<{level:string, line:number, message:string, kind?:'name',
+   *     code?:'bad-name'|'unnamed'|'duplicate-name'}>
    * }}  line numbers count the joined lines from 1, as the page does
    */
   function outlineActivity(source, options = {}) {
@@ -223,7 +224,7 @@
           if (grammar.isQuestionName(opened.name)) {
             name = opened.name;
           } else {
-            issue('error', lineNo, `"${opened.name}" is not a question name. A name is a number and one or two lowercase letters, like 2a, 3c or 2aa. Until it is fixed, this question is named ${positional} by its position.`, 'name');
+            issue('error', lineNo, `"${opened.name}" is not a question name. A name is a number and one or two lowercase letters, like 2a, 3c or 2aa. Until it is fixed, this question is named ${positional} by its position.`, 'name', 'bad-name');
           }
         }
         const record = {
@@ -310,8 +311,8 @@
       record.codeCells.push({ index: record.codeCells.length + 1, lang });
     }
 
-    function issue(level, line, message, kind) {
-      issues.push(kind ? { level, line, message, kind } : { level, line, message });
+    function issue(level, line, message, kind, code) {
+      issues.push(kind ? { level, line, message, kind, code } : { level, line, message });
     }
   }
 
@@ -339,20 +340,105 @@
     if (!questions.some((q) => q.named)) return;
     for (const q of questions) {
       if (!q.named) {
-        issue('error', q.line, `This question has no name, but others in this activity do. Once any question is named, all must be: write \\question[name]{...}. Until then it is named ${q.name} by its position, which can clash with a moved question.`, 'name');
+        issue('error', q.line, `This question has no name, but others in this activity do. Once any question is named, all must be: write \\question[name]{...}. Until then it is named ${q.name} by its position, which can clash with a moved question.`, 'name', 'unnamed');
       }
     }
     const firstLine = new Map();
     for (const q of questions) {
       if (firstLine.has(q.name)) {
-        issue('error', q.line, `The question name ${q.name} is already used on line ${firstLine.get(q.name)}. Each name must be unique: answers are stored under it.`, 'name');
+        issue('error', q.line, `The question name ${q.name} is already used on line ${firstLine.get(q.name)}. Each name must be unique: answers are stored under it.`, 'name', 'duplicate-name');
       } else {
         firstLine.set(q.name, q.line);
       }
     }
   }
 
+  // Letter sequences in order: a ... z, aa, ab ... zz.
+  function* letterSequence() {
+    const abc = 'abcdefghijklmnopqrstuvwxyz';
+    for (const a of abc) yield a;
+    for (const a of abc) for (const b of abc) yield a + b;
+  }
+
+  /** The first name for this group number not in `taken`: 2a, 2b, ... 2zz. */
+  function freshName(groupNumber, taken) {
+    const number = Math.max(1, Number(groupNumber) || 1);
+    for (const letters of letterSequence()) {
+      const name = `${number}${letters}`;
+      if (!taken.has(name)) return name;
+    }
+    return null;
+  }
+
+  /**
+   * Give every unnamed question a name, in the author's text.
+   *
+   * - An activity with no named questions is named by position: each question
+   *   gets the name it already has (2a, 2b, ...), so no stored answer's key
+   *   changes. Only a position that is not a valid name (a question before
+   *   the first group, or past the 26th in a group) gets a fresh one.
+   * - In an activity that is already named, an unnamed question is new: it
+   *   gets a fresh name for its group, never one in use in the text or in
+   *   `usedNames` (names that already hold stored answers), so it can never
+   *   pick up a removed question's answers.
+   * Named questions are never changed, even when their names are bad or
+   * repeated: those are reported for the author to settle.
+   *
+   * Only question lines change, in place, so every line number stays valid.
+   *
+   * @param {string} text  activity markup
+   * @param {{usedNames?: Iterable<string>}} [options]
+   * @returns {{text: string, assigned: Array<{line:number, name:string}>}}
+   *   line: the 1-based line of the author's text that was named
+   */
+  function nameQuestions(text, options = {}) {
+    const rawLines = toLines(text);
+    const { lines, starts } = collapse.collapseWithStarts(rawLines);
+    const { questions } = outlineActivity(lines, { collapsed: true });
+    const alreadyNamed = questions.some((q) => q.named);
+
+    const taken = new Set([...(options.usedNames || [])].map(String));
+    questions.forEach((q) => { if (q.named || !alreadyNamed) taken.add(q.name); });
+
+    const assigned = [];
+    const seenPositional = new Set();
+    for (const q of questions) {
+      if (q.named) continue;
+      let name;
+      if (!alreadyNamed && grammar.isQuestionName(q.name) && !seenPositional.has(q.name)) {
+        name = q.name; // its current key
+        seenPositional.add(name);
+      } else {
+        name = freshName(q.group, taken);
+      }
+      if (!name) continue;
+      taken.add(name);
+      const index = starts[q.line - 1];
+      rawLines[index] = grammar.withQuestionName(rawLines[index], name);
+      assigned.push({ line: index + 1, name });
+    }
+    // Nothing to name: hand back the text exactly as given.
+    if (!assigned.length) return { text: Array.isArray(text) ? text.join('\n') : String(text ?? ''), assigned };
+    return { text: rawLines.join('\n'), assigned };
+  }
+
+  /**
+   * The question names in stored answer keys: "2a" from "2a", "2acode1",
+   * "2aFM", "2atable0cell1_2". Used as nameQuestions' usedNames.
+   */
+  function namesInAnswerKeys(keys) {
+    const names = new Set();
+    for (const key of keys || []) {
+      const match = String(key || '').match(/^([1-9][0-9]*[a-z]{1,2}?)(?=$|[A-Z0-9_]|code\d|table\d|output|attempts)/);
+      if (match) names.add(match[1]);
+    }
+    return [...names].sort();
+  }
+
   return {
+    nameQuestions,
+    namesInAnswerKeys,
+    freshName,
     outlineActivity,
     answerKeyPrefixes,
     countGroups,

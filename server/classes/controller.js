@@ -7,6 +7,7 @@ const { inferAuthoredModeFromActivity } = require('../utils/activityType');
 const { ensureDemoModeSchema } = require('../utils/demoModeSchema');
 const { ensureActivitySourceSchema } = require('../utils/activitySourceSchema');
 const { recordAuditEvent } = require('../utils/auditLogger');
+const { namesInAnswerKeys } = require('../../shared/questionEngine.cjs');
 
 // Creator models come from CREATOR_MODELS in server/.env (first = default).
 // A missing or unlisted model (e.g. a retired one) uses the default.
@@ -878,6 +879,36 @@ exports.createCreatorDraft = async (req, res) => {
   } catch (err) {
     console.error('Error creating creator draft:', err);
     return res.status(500).json({ error: 'Failed to create draft activity.' });
+  }
+};
+
+// GET /api/classes/:id/creator-draft/:activityId/question-names
+// The question names that already hold stored answers in any run of this
+// activity. The editor never gives a new question one of them, so a new
+// question can never pick up a removed question's answers. Names only.
+exports.getUsedQuestionNames = async (req, res) => {
+  const classId = Number(req.params.id);
+  const activityId = Number(req.params.activityId);
+  if (!classId || !activityId) {
+    return res.status(400).json({ error: 'Valid class and activity ids are required.' });
+  }
+  try {
+    const [[activity]] = await db.query(
+      'SELECT id FROM pogil_activities WHERE id = ? AND class_id = ? LIMIT 1',
+      [activityId, classId]
+    );
+    if (!activity) return res.status(404).json({ error: 'Activity not found for this class.' });
+    const [rows] = await db.query(
+      `SELECT DISTINCT r.question_id
+         FROM responses r
+         JOIN activity_instances ai ON ai.id = r.activity_instance_id
+        WHERE ai.activity_id = ?`,
+      [activityId]
+    );
+    return res.json({ usedNames: namesInAnswerKeys(rows.map((row) => row.question_id)) });
+  } catch (err) {
+    console.error('❌ getUsedQuestionNames:', err);
+    return res.status(500).json({ error: 'Could not read the question names in use.' });
   }
 };
 

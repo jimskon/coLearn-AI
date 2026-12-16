@@ -16,6 +16,7 @@ const CREATOR_HOUSE_STYLE_SUMMARY = [
   '- Use \\section{Title} or \\section{Title}{minutes} for each requested section.',
   '- Put interactive work inside \\questiongroup{...} ... \\endquestiongroup.',
   '- Put each prompt inside \\question{...} ... \\endquestion.',
+  '- A question line may carry a name in brackets, \\question[2a]{...}: keep every name exactly as written, never add, change or remove one. Write new questions without a name.',
   '- Put \\responsemode{answer} or \\responsemode{questions} on its own line immediately after \\question{...}; never attach it to the question header.',
   '- Use \\responsemode{answer} for ordinary questions and \\responsemode{questions} for prompts that ask students to write questions.',
   '- Treat \\responsemode{answer} as the default for legacy content, but include it explicitly in new questions when practical.',

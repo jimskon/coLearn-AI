@@ -7,6 +7,12 @@
  *   node scripts/compareQuestionEngine.js --remote   # also fetch Google Doc activities
  *   node scripts/compareQuestionEngine.js --verbose  # list every difference
  *   node scripts/compareQuestionEngine.js --self-test  # named questions, no database
+ *   node scripts/compareQuestionEngine.js --name-first # name each activity first
+ *
+ * --name-first gives every activity names (nameQuestions, with the names its
+ * stored answers hold) before comparing, and also checks that the page gives
+ * every question the same key after naming as before: naming must never move
+ * an answer. The database is not changed.
  *
  * Uses the DB_* settings from the environment or server/.env. Reads only.
  *
@@ -31,6 +37,7 @@ const { parseTestQuestionsFromLines } = require('../activity_instances/testQuest
 const args = new Set(process.argv.slice(2));
 const includeRemote = args.has('--remote');
 const selfTest = args.has('--self-test');
+const nameFirst = args.has('--name-first');
 const verbose = args.has('--verbose');
 
 function bundleClientParser() {
@@ -201,6 +208,34 @@ async function main() {
     if (!lines.length) { totals.skipped += 1; continue; }
 
     totals.activities += 1;
+    if (nameFirst) {
+      const [keyRows] = await db.query(
+        `SELECT DISTINCT r.question_id AS qid FROM responses r
+           JOIN activity_instances ai ON ai.id = r.activity_instance_id
+          WHERE ai.activity_id = ?`,
+        [activity.id]
+      );
+      const usedNames = engine.namesInAnswerKeys(keyRows.map((r) => r.qid));
+      const before = pageOutline(parseSheetToBlocks, lines).questions.map((q) => q.name);
+      const named = engine.nameQuestions(lines.join('\n'), { usedNames }).text.split('\n');
+      const after = pageOutline(parseSheetToBlocks, named).questions.map((q) => q.name);
+      const nameIssues = engine.outlineActivity(named).issues.filter((i) => i.kind === 'name');
+      // A position that is not a valid name (a question before the first
+      // group, "0a"; or past the 26th in a group, "1{") gets a fresh name:
+      // reported, but not a failure. Every other key must stay the same.
+      const { isQuestionName } = require('../../shared/activityGrammar.cjs');
+      const changed = before.filter((name, i) => isQuestionName(name) && after[i] !== name);
+      const fixed = before.filter((name, i) => !isQuestionName(name) && after[i] !== name);
+      totals.renamed = totals.renamed || 0;
+      totals.fixedNames = (totals.fixedNames || 0) + fixed.length;
+      if (changed.length || before.length !== after.length || named.length !== lines.length || nameIssues.length) {
+        totals.renamed += 1;
+        console.log(`NAMING CHANGED activity ${activity.id} "${activity.title}": ${before.join(' ')} -> ${after.join(' ')}${nameIssues.length ? `; ${nameIssues[0].message}` : ''}`);
+      } else if (fixed.length && verbose) {
+        console.log(`activity ${activity.id}: ${fixed.length} positions that are not valid names were given fresh names`);
+      }
+      lines = named;
+    }
     const result = compareOne(parseSheetToBlocks, lines);
     totals.questions += result.questionCount;
     totals.notRendered += result.notRendered.length;
@@ -219,6 +254,10 @@ async function main() {
   console.log(`\nDatabase ${dbName}: ${totals.activities} activities compared, ${totals.questions} questions rendered by the page.`);
   console.log(`Skipped ${totals.skipped} (Google Doc or empty${includeRemote ? '' : '; use --remote to fetch Google Docs'}), ${totals.failedToLoad} failed to load.`);
   console.log(`Engine differs from the page in ${totals.engineDiffers} activities.`);
+  if (nameFirst) {
+    console.log(`Naming changed a key or reported a problem in ${totals.renamed || 0} activities.`);
+    console.log(`Positions that were not valid names (before the first group, or past 26 in a group), given fresh names: ${totals.fixedNames || 0}.`);
+  }
   console.log(`Questions never rendered by the page (left open or replaced): ${totals.notRendered}.`);
   console.log('Other readers that disagree with the page (activities, first examples;');
   console.log('groupCount is the old raw \\questiongroup line count, kept for comparison):');

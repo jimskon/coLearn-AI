@@ -4,6 +4,7 @@
 // Kept apart from the controller so it can be unit-tested without the DB or AI.
 const { parseScoreSpec } = require('./scoreSpec');
 const { collapseBracedCommands } = require('../../shared/collapseBracedCommands.cjs');
+const { outlineActivity } = require('../../shared/questionEngine.cjs');
 
 function parseTestQuestionsFromLines(lines) {
   const questions = [];
@@ -54,8 +55,13 @@ function parseTestQuestionsFromLines(lines) {
 
   // Join multi-line commands first, as the page does, so a two-line
   // \multiplechoice{...} or \choice{...} reads as one value with its line break.
-  for (const rawLine of collapseBracedCommands(lines)) {
-    const raw = String(rawLine ?? '');
+  const joined = collapseBracedCommands(lines);
+  // Each question carries its name from the question engine (the key its
+  // answers are stored under), and a "\question{" line the page does not
+  // treat as a question -- inside a code block, say -- is not one here either.
+  const nameAtLine = new Map(outlineActivity(joined, { collapsed: true }).questions.map((q) => [q.line, q.name]));
+  for (let idx = 0; idx < joined.length; idx += 1) {
+    const raw = String(joined[idx] ?? '');
     const trimmed = raw.trim();
 
     if (!trimmed) {
@@ -67,10 +73,11 @@ function parseTestQuestionsFromLines(lines) {
       continue;
     }
 
-    if (trimmed.startsWith('\\question{')) {
+    if (trimmed.startsWith('\\question{') && nameAtLine.has(idx + 1)) {
       finishQuestion();
       const match = trimmed.match(/^\\question\{([\s\S]*?)\}\s*$/);
       currentQuestion = {
+        name: nameAtLine.get(idx + 1),
         questionText: String(match?.[1] || '').trim(),
         scores: {},
         multipleChoice: null,

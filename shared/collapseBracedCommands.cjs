@@ -46,4 +46,8 @@ function collapseBracedCommands(rawLines) {
   return out;
 }
 
-module.exports = { collapseBracedCommands, TAG_START };
+const api = { collapseBracedCommands, TAG_START };
+// CommonJS for the server; a global for the browser, like the other shared
+// modules (the page reads the question engine, which needs this).
+if (typeof module === 'object' && module.exports) module.exports = api;
+if (typeof globalThis !== 'undefined') globalThis.coLearnCollapseBracedCommands = api;

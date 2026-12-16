@@ -4,17 +4,32 @@ Every coLearn-AI server should back up its database nightly. Deleting an
 activity deletes all student work on it, and before these scripts there was no
 way to get that back.
 
-## Install on a server
+## Check or set up a server
 
-As the user that owns the app (no sudo needed), from the app checkout:
+From the app's install folder, as the user that owns the app (no sudo):
 
 ```bash
-scripts/install-backup-cron.sh --app-dir /opt/coLearn-AI
+cd /opt/coLearn-AI
+./setup-backups.sh
 ```
 
-This copies the scripts to `~/colearn-backups/bin`, adds a crontab line that
-runs at 2:30 AM (`--at "MINUTE HOUR"` to change it), and runs a first backup.
-Run it again after pulling a new version to update the installed copy.
+If backups are already set up, it shows their status: the nightly time, the
+last good backup and how long ago it was, whether the newest backup passes its
+check, how many copies are kept, disk space, and any failed run. It also offers
+to update the installed scripts when they are older than the checkout.
+
+If backups are not set up, it explains what setting up would do and asks
+whether to start them, then asks what time to run each night (default 02:30,
+server clock). Setting up adds one crontab line and takes a first backup
+straight away.
+
+`./setup-backups.sh --yes` sets up or updates without asking, and
+`--at HH:MM` picks the time. The exit status is 0 only when backups are set up
+and healthy, so it can be used in other scripts or monitoring.
+
+Pulling a new version does not set up backups by itself: run
+`./setup-backups.sh` once on every new server, and again after an update to
+refresh the installed scripts.
 
 ## What you get
 
@@ -38,12 +53,10 @@ with `BACKUP_DIR`.
 The backup stops, without writing, if the disk has less than 200 MB free or
 less than three times the last dump's size.
 
-## Check that it is working
+## Check a single backup
 
 ```bash
-cat ~/colearn-backups/last-success
-tail ~/colearn-backups/backup.log
-~/colearn-backups/bin/restore-db.sh --check "$(ls -1t ~/colearn-backups/daily/*.sql.gz | head -1)"
+~/colearn-backups/bin/restore-db.sh --check ~/colearn-backups/daily/<file>.sql.gz
 ```
 
 ## Restore

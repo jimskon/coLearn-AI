@@ -23,7 +23,14 @@
  *     a group (it then reuses the previous group's number, as the page does);
  *   - code cells inside a question are numbered 1, 2, ... in source order
  *     across languages; tables inside a question are numbered 0, 1, ...
- * A name is the group number followed by the letter, e.g. "2b". The 27th
+ * A question written \question[2a]{...} is named 2a wherever it sits, so
+ * moving it does not change its answers' keys; the letter (its position) is
+ * still reported for display. Names are a number and one or two lowercase
+ * letters, unique in the activity, and once any question is named all must
+ * be (otherwise a later-added unnamed question could take a moved question's
+ * name); breaking these rules is reported as a "name" issue.
+ *
+ * An unnamed question's name is the group number followed by the letter, e.g. "2b". The 27th
  * question in a group has no letter in the page today; the engine names it
  * "{" exactly as the page does and reports it, so nothing already stored is
  * renamed.
@@ -83,10 +90,10 @@
    *   joined by collapseBracedCommands (default false: join them here)
    * @returns {{
    *   groups: Array<{number:number, line:number}>,
-   *   questions: Array<{name:string, group:number, letter:string, line:number,
-   *     inGroup:boolean, codeCells:Array<{index:number, lang:string}>,
-   *     tables:number}>,
-   *   issues: Array<{level:string, line:number, message:string}>
+   *   questions: Array<{name:string, named:boolean, positionalName:string,
+   *     group:number, letter:string, line:number, inGroup:boolean,
+   *     codeCells:Array<{index:number, lang:string}>, tables:number}>,
+   *   issues: Array<{level:string, line:number, message:string, kind?:'name'}>
    * }}  line numbers count the joined lines from 1, as the page does
    */
   function outlineActivity(source, options = {}) {
@@ -118,7 +125,7 @@
       // The page then shows neither the headings nor the questions it ate.
       if (lines[idx].includes('\n')) {
         for (const part of lines[idx].split('\n').slice(1)) {
-          const swallowed = part.trim().match(/^\\(questiongroup|question)\{/);
+          const swallowed = part.trim().match(/^\\(questiongroup|question)[{[]/);
           if (swallowed) {
             issue('error', lineNo, `An unclosed brace on this command swallows a later \\${swallowed[1]} heading: "${part.trim().slice(0, 60)}". Close the brace so it shows.`);
           }
@@ -204,13 +211,25 @@
         continue;
       }
 
-      if (trimmed.startsWith('\\question{')) {
+      const opened = grammar.questionOpen(trimmed);
+      if (opened) {
         if (!inGroup) issue('error', lineNo, '\\question outside any \\questiongroup');
         if (letterIndex >= 26) {
           issue('error', lineNo, `More than 26 questions in group ${groupNumber}; this question has no letter.`);
         }
+        const positional = positionalName(groupNumber, letterIndex);
+        let name = positional;
+        if (opened.named) {
+          if (grammar.isQuestionName(opened.name)) {
+            name = opened.name;
+          } else {
+            issue('error', lineNo, `"${opened.name}" is not a question name. A name is a number and one or two lowercase letters, like 2a, 3c or 2aa. Until it is fixed, this question is named ${positional} by its position.`, 'name');
+          }
+        }
         const record = {
-          name: positionalName(groupNumber, letterIndex),
+          name,
+          named: opened.named,
+          positionalName: positional,
           group: groupNumber,
           letter: String.fromCharCode(97 + letterIndex),
           line: lineNo,
@@ -284,14 +303,15 @@
       issue('error', open.record.line, `Question ${open.record.name} is never closed with \\endquestion.`);
     }
 
+    checkNames(questions, issue);
     return { groups, questions, issues };
 
     function addCodeCell(record, lang) {
       record.codeCells.push({ index: record.codeCells.length + 1, lang });
     }
 
-    function issue(level, line, message) {
-      issues.push({ level, line, message });
+    function issue(level, line, message, kind) {
+      issues.push(kind ? { level, line, message, kind } : { level, line, message });
     }
   }
 
@@ -311,6 +331,25 @@
   function countGroups(source, options) {
     const { groups } = outlineActivity(source, options);
     return groups.length > 0 ? groups.length : 1;
+  }
+
+  // Names must be unique, and once any question is named all must be. Only
+  // checked when some question is named: unnamed activities are as before.
+  function checkNames(questions, issue) {
+    if (!questions.some((q) => q.named)) return;
+    for (const q of questions) {
+      if (!q.named) {
+        issue('error', q.line, `This question has no name, but others in this activity do. Once any question is named, all must be: write \\question[name]{...}. Until then it is named ${q.name} by its position, which can clash with a moved question.`, 'name');
+      }
+    }
+    const firstLine = new Map();
+    for (const q of questions) {
+      if (firstLine.has(q.name)) {
+        issue('error', q.line, `The question name ${q.name} is already used on line ${firstLine.get(q.name)}. Each name must be unique: answers are stored under it.`, 'name');
+      } else {
+        firstLine.set(q.name, q.line);
+      }
+    }
   }
 
   return {

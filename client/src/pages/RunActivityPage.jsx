@@ -9,7 +9,7 @@ import 'prismjs/components/prism-python';
 import { useUser } from '../context/UserContext';
 import { API_BASE_URL } from '../config';
 import { isSurveyMultipleChoice } from '../utils/multipleChoice';
-import { renderBlocks } from '../utils/parseSheet';
+import { renderBlocks, questionKey } from '../utils/parseSheet';
 import { parseUtcDbDatetime } from '../utils/time';
 import { normalizeRunActivityMode } from './run-activity/modes';
 import {
@@ -70,7 +70,7 @@ function getLangForResponseKey(responseKey, groups) {
   let found = null;
   outer: for (const g of groups) {
     for (const b of [g.intro, ...(g.content || [])]) {
-      if (b?.type === 'question' && `${b.groupId}${b.id}` === baseQid) {
+      if (b?.type === 'question' && questionKey(b) === baseQid) {
         found = b;
         break outer;
       }
@@ -109,7 +109,7 @@ function buildGroupSubmissionString({ groupNum, blocks, container, existingAnswe
   for (const block of (blocks || [])) {
     if (block?.type !== 'question') continue;
 
-    const qid = `${block.groupId}${block.id}`;
+    const qid = questionKey(block);
 
     const textEl = container?.querySelector(`textarea[data-response-key="${qid}"]`);
     const textVal =
@@ -837,7 +837,7 @@ export default function RunActivityPage({
     for (const g of groups) {
       for (const b of g.content || []) {
         if (b?.type !== 'question') continue;
-        const qid = `${b.groupId}${b.id}`;
+        const qid = questionKey(b);
         const { hasAnyScore, earnedTotal, maxTotal } = getQuestionScores(qid, b);
         if (!hasAnyScore) continue;
         if (Number.isFinite(earnedTotal)) earned += earnedTotal;
@@ -914,7 +914,7 @@ export default function RunActivityPage({
   function findQuestionBlockByQid(qid) {
     for (const g of groups) {
       for (const b of [g.intro, ...(g.content || [])]) {
-        if (b?.type === 'question' && `${b.groupId}${b.id}` === qid) return b;
+        if (b?.type === 'question' && questionKey(b) === qid) return b;
       }
     }
     return null;
@@ -976,7 +976,7 @@ export default function RunActivityPage({
   }
 
   async function fetchQuestionGradePreview(block) {
-    const qid = `${block.groupId}${block.id}`;
+    const qid = questionKey(block);
     const payloadContainer = document;
     const { questions } = buildTestSubmissionPayload([block], payloadContainer, existingAnswers);
     const payload = questions?.[0];
@@ -1418,7 +1418,7 @@ export default function RunActivityPage({
       };
     }
 
-    const qid = `${questionBlock.groupId}${questionBlock.id}`;
+    const qid = questionKey(questionBlock);
     const qText = getQuestionText(questionBlock, qid);
 
     // ✅ If sheet disables AI, DO NOT CALL AI. Treat as accepted.
@@ -1632,7 +1632,7 @@ export default function RunActivityPage({
         const cells = table.rows[row].map((cell, col) => {
           if (cell.type === 'static') return cell.content || '';
           if (cell.type === 'input') {
-            const key = `${block.groupId}${block.id}table${t}cell${row}_${col}`;
+            const key = `${questionKey(block)}table${t}cell${row}_${col}`;
             const domVal = container.querySelector(`[data-response-key="${key}"]`)?.value?.trim() || '';
             const val = domVal || existingAnswers?.[key]?.response?.trim() || '';
             return val;
@@ -1739,7 +1739,7 @@ export default function RunActivityPage({
     for (const block of blocks) {
       if (block.type !== 'question') continue;
 
-      const qid = `${block.groupId}${block.id}`;
+      const qid = questionKey(block);
       const questionText = getQuestionText(block, qid);
 
       // 1) Base written/text response (if any)
@@ -2173,7 +2173,7 @@ export default function RunActivityPage({
         blocksLen: blocks?.length,
         qids: (blocks || [])
           .filter(b => b?.type === 'question')
-          .map(b => `${b.groupId}${b.id}`),
+          .map(b => questionKey(b)),
       });*/
     }
 
@@ -2245,7 +2245,7 @@ export default function RunActivityPage({
     for (let block of blocks) {
       if (block.type !== 'question') continue;
 
-      const qid = `${block.groupId}${block.id}`;
+      const qid = questionKey(block);
       const qText = getQuestionText(block, qid);
       // IMPORTANT:
       // - In TEST mode, do NOT apply the "simple policy" here.
@@ -2880,7 +2880,7 @@ export default function RunActivityPage({
     const qBlocks = blocks.filter((b) => b.type === 'question');
     const isCodeOnlyMap = Object.fromEntries(
       qBlocks.map((b) => {
-        const qidB = `${b.groupId}${b.id}`;
+        const qidB = questionKey(b);
         const isCodeOnly = isTestMode
           ? isCodeOnlyQuestion(b, qidB, container, existingAnswers)  // ✅ tests unchanged
           : isGroupCodeOnlyQuestion(b);                               // ✅ group simplification
@@ -2896,7 +2896,7 @@ export default function RunActivityPage({
 
     // ✅ Only acceptance matters: if any question isn't complete, group is inprogress
     const pendingByStatus = qBlocks.some((b) => {
-      const qid = `${b.groupId}${b.id}`;
+      const qid = questionKey(b);
       const status = normalizeStatus(
         answers[`${qid}S`] ?? existingAnswers[`${qid}S`]?.response
       );
@@ -2921,7 +2921,7 @@ export default function RunActivityPage({
       overrideThisGroup,
       computedState,
       S: qBlocks.map(b => {
-        const qid = `${b.groupId}${b.id}`;
+        const qid = questionKey(b);
         return [qid, answers[`${qid}S`], existingAnswers[`${qid}S`]?.response];
       }),
     });*/
@@ -3133,7 +3133,7 @@ export default function RunActivityPage({
       for (const block of blocks) {
         if (block?.type !== 'question') continue;
 
-        const qid = `${block.groupId}${block.id}`;
+        const qid = questionKey(block);
         const questionText = getQuestionText(block, qid);
 
         const responseText = String(existingAnswers?.[qid]?.response ?? '').trim();
@@ -3314,7 +3314,7 @@ export default function RunActivityPage({
     try {
       const nextPreviews = {};
       for (const block of blocksToGrade) {
-        const qid = `${block.groupId}${block.id}`;
+        const qid = questionKey(block);
         try {
           const preview = await fetchQuestionGradePreview(block);
           if (preview) {

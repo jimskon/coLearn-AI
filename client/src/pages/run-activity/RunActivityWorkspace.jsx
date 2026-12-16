@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef } from 'react';
 import { Alert, Badge, Button, Spinner } from 'react-bootstrap';
 import QuestionScorePanel from '../../components/QuestionScorePanel';
 import InfoBubble from '../../components/activity/InfoBubble';
-import { collectInfosForTarget } from '../../utils/parseSheet';
+import { collectInfosForTarget, questionKey } from '../../utils/parseSheet';
 import useRuntimeFeatures from '../../hooks/useRuntimeFeatures';
 import { shouldShowQuestionGradePreview } from './gradeQuestionPreviewUi';
 import { ActivityAiPanel, SplitDivider, collectAiEntries, useSplitPane } from './ActivityAiPanel';
@@ -371,7 +371,7 @@ export default function RunActivityWorkspace({
                   );
                 }
 
-                const qid = `${block.groupId}${block.id}`;
+                const qid = questionKey(block);
                 globalQuestionCounter += 1;
                 const scores = getQuestionScores(qid, block);
 
@@ -506,7 +506,7 @@ export default function RunActivityWorkspace({
                 const questionBlocks = group.content.filter((b) => b?.type === 'question');
                 if (!questionBlocks.length) return null;
                 const statuses = questionBlocks.map((b) => {
-                  const qid = `${b.groupId}${b.id}`;
+                  const qid = questionKey(b);
                   return String(existingAnswers?.[`${qid}S`]?.response || '').toLowerCase();
                 });
                 const allAccepted = statuses.length > 0 && statuses.every((s) => s === 'complete');

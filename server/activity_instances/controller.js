@@ -2939,11 +2939,11 @@ async function loadTestQuestionsForInstance(instanceId) {
     const line = raw.trim();
     let qIndex = 0;
     // New question
-    // New question (must be \question{...})
-    if (/^\\question\{/.test(line)) {
+    // New question: \question{...} or \question[name]{...}
+    if (/^\\question(?:\[[^\]\n{}]*\])?\{/.test(line)) {
       if (current) questions.push(current);
 
-      const m = line.match(/^\\question\{([\s\S]*?)\}\s*$/);
+      const m = line.match(/^\\question(?:\[[^\]\n{}]*\])?\{([\s\S]*?)\}\s*$/);
       const qText = m ? m[1].trim() : ''; // if multi-paragraph, you'll append later
       current = { id: null, text: qText, scores: {} };
       continue;

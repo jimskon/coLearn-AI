@@ -6,6 +6,7 @@
  *   node scripts/compareQuestionEngine.js            # activities with stored text
  *   node scripts/compareQuestionEngine.js --remote   # also fetch Google Doc activities
  *   node scripts/compareQuestionEngine.js --verbose  # list every difference
+ *   node scripts/compareQuestionEngine.js --self-test  # named questions, no database
  *
  * Uses the DB_* settings from the environment or server/.env. Reads only.
  *
@@ -29,6 +30,7 @@ const { parseTestQuestionsFromLines } = require('../activity_instances/testQuest
 
 const args = new Set(process.argv.slice(2));
 const includeRemote = args.has('--remote');
+const selfTest = args.has('--self-test');
 const verbose = args.has('--verbose');
 
 function bundleClientParser() {
@@ -38,12 +40,19 @@ function bundleClientParser() {
     throw new Error(`esbuild not found at ${esbuild}; run npm ci in client/ first`);
   }
   const outfile = path.join(os.tmpdir(), `parseSheet-bundle-${process.pid}.cjs`);
+  // The page parser, plus React's server renderer from the same copy of React,
+  // so the self-test can render a page and read its answer keys.
+  const entry = [
+    "export * from './src/utils/parseSheet.jsx';",
+    "export { renderToStaticMarkup } from 'react-dom/server';",
+    "export { createElement, Fragment } from 'react';",
+  ].join('\n');
   execFileSync(esbuild, [
-    path.join(clientDir, 'src/utils/parseSheet.jsx'),
     '--bundle', '--platform=node', '--format=cjs', `--outfile=${outfile}`,
+    '--sourcefile=compare-entry.jsx', '--loader=jsx',
     '--jsx=automatic', '--loader:.js=jsx', '--loader:.css=empty',
     '--define:import.meta.env={}', '--log-level=error',
-  ], { stdio: 'inherit' });
+  ], { cwd: clientDir, input: entry, stdio: ['pipe', 'inherit', 'inherit'] });
   // Components the page imports (a terminal widget, for one) touch browser
   // globals when loaded; the parser itself never uses them.
   if (typeof globalThis.self === 'undefined') globalThis.self = globalThis;
@@ -66,7 +75,7 @@ function pageOutline(parseSheetToBlocks, lines) {
   const questions = blocks
     .filter((b) => b.type === 'question')
     .map((b) => ({
-      name: `${b.groupId}${b.id}`,
+      name: b.qid || `${b.groupId}${b.id}`,
       code: (b.codeBlocks || []).length,
       tables: (b.tableBlocks || []).length,
     }));
@@ -115,7 +124,54 @@ function compareOne(parseSheetToBlocks, lines) {
   return { differences, notRendered, legacy, pageList, questionCount: page.questions.length };
 }
 
+// Named questions through the real page: the keys it renders must be the
+// names, wherever the questions sit, and naming mistakes must reach authors.
+function runSelfTest(page) {
+  const assert = require('assert/strict');
+  const activity = [
+    '\\title{Named}',
+    '\\questiongroup{One}',
+    '\\question[1a]{First}', '\\textresponse{2}', '\\endquestion',
+    '\\endquestiongroup',
+    '\\questiongroup{Two}',
+    // 1b was moved here from group one; it keeps its name.
+    '\\question[1b]{Moved', 'over two lines}', '\\python', 'print(1)', '\\endpython',
+    '\\table{T}', '\\row x & \\tresponse', '\\endtable', '\\endquestion',
+    '\\question[2a]{Third}', '\\endquestion',
+    '\\endquestiongroup',
+  ];
+  const { blocks, issues } = page.parseSheetToBlocks(activity, { returnIssues: true });
+  const questions = blocks.filter((b) => b.type === 'question');
+  assert.deepEqual(questions.map((b) => [page.questionKey(b), b.groupId, b.label]),
+    [['1a', 1, 'a.'], ['1b', 2, 'a.'], ['2a', 2, 'b.']]);
+  assert.deepEqual(issues.filter((i) => /name/.test(i.message)), []);
+  const engineNames = engine.outlineActivity(activity).questions.map((q) => q.name);
+  assert.deepEqual(questions.map((b) => b.qid), engineNames);
+
+  // Render as the run page does and collect every answer key on it.
+  const html = page.renderToStaticMarkup(page.createElement(page.Fragment, null,
+    ...page.renderBlocks(blocks, { mode: 'run', editable: true, isActive: true, currentGroupIndex: 1 })));
+  const keys = [...new Set([...html.matchAll(/data-response-key="([^"]+)"/g)].map((m) => m[1]))];
+  console.log(`rendered answer keys: ${keys.join(' ')}`);
+  for (const key of keys) {
+    assert.ok(/^(1a|1b|2a)/.test(key), `key ${key} is not under a question name`);
+  }
+  assert.ok(keys.includes('1bcode1'), 'the moved question\'s code cell is 1bcode1');
+  assert.ok(keys.some((k) => k.startsWith('1btable0cell')), 'the moved question\'s table cells are under 1b');
+  assert.ok(!keys.some((k) => /^2b/.test(k)), 'no key uses the moved question\'s position');
+
+  // Mistakes reach the author through the page's issues.
+  const broken = activity.map((l) => l.replace('\\question[2a]', '\\question'));
+  const brokenIssues = page.parseSheetToBlocks(broken, { returnIssues: true }).issues;
+  assert.ok(brokenIssues.some((i) => /has no name/.test(i.message)), 'an unnamed question among named ones is reported');
+  console.log('self-test passed');
+}
+
 async function main() {
+  if (selfTest) {
+    runSelfTest(bundleClientParser());
+    return;
+  }
   const db = require('../db');
   const { loadActivitySourceLines } = require('../utils/activityContent');
   const { parseSheetToBlocks } = bundleClientParser();

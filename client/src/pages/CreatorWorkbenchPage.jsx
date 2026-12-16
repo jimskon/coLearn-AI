@@ -43,6 +43,7 @@ import { validateMultipleChoice } from '../utils/multipleChoice';
 import markupValidator from '../../../shared/activityMarkupValidation.cjs';
 import codeBlockFamilies from '../../../shared/codeBlockFamilies.cjs';
 import activityStructureDiff from '../../../shared/activityStructureDiff.cjs';
+import activityGrammar from '../../../shared/activityGrammar.cjs';
 import llmRevisionPrimer from '../../../shared/llmRevisionPrimer.cjs';
 import { QUESTION_TYPE_OPTIONS } from '../utils/questionTypes';
 
@@ -1993,7 +1994,9 @@ export default function CreatorWorkbenchPage() {
         credentials: 'include',
         body: JSON.stringify({
           request: questionRevisionRequest,
-          question_markup: questionMarkup,
+          // Sent without the question's [name]; it is put back on the proposal
+          // below, so a revision can never rename the question.
+          question_markup: activityGrammar.withQuestionName(questionMarkup, null),
           selected_model: draft.selected_model,
           group_title: htmlToEditorText(group?.content || ''),
         }),
@@ -2001,8 +2004,12 @@ export default function CreatorWorkbenchPage() {
       const data = await readJsonResponse(res);
       if (!res.ok) throw new Error(data?.error || 'Question revision failed.');
 
-      const proposedMarkup = String(data?.proposedQuestionMarkup || data?.proposed_question_markup || '').trim();
-      if (!proposedMarkup) throw new Error('Question revision returned an empty proposal.');
+      const proposedPlain = String(data?.proposedQuestionMarkup || data?.proposed_question_markup || '').trim();
+      if (!proposedPlain) throw new Error('Question revision returned an empty proposal.');
+      const proposedMarkup = activityGrammar.withQuestionName(
+        proposedPlain,
+        selectedQuestionBlock?.named ? selectedQuestionBlock.questionName : null,
+      );
       setQuestionRevisionProposal({
         currentMarkup: questionMarkup,
         proposedMarkup,

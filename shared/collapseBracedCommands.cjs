@@ -9,9 +9,9 @@
 //   40.7}
 // is the single value "HQ\n40.7" there. Server-side readers must join lines the
 // same way or they disagree with the page: grading then finds no answer key and
-// answer-key redaction misses the key. Keep TAG_START identical to the page's
-// list (tests/collapseBracedCommands.test.js checks this).
-const TAG_START = /^\s*\\(?:title|name|activitycontext|studentlevel|aicodeguidance|aimode|mode|text|section\*?|questiongroup|question|responsemode|multiplechoice|choice|sampleresponses|feedbackprompt|followupprompt|info|table|image|link|file|pythonturtle|pythonremote|cpp|include)\{/;
+// answer-key redaction misses the key. The page imports this module, so there
+// is one list. \question may carry a name: \question[2a]{...}.
+const TAG_START = /^\s*\\(?:title|name|activitycontext|studentlevel|aicodeguidance|aimode|mode|text|section\*?|questiongroup|question(?:\[[^\]\n{}]*\])?|responsemode|multiplechoice|choice|sampleresponses|feedbackprompt|followupprompt|info|table|image|link|file|pythonturtle|pythonremote|cpp|include)\{/;
 
 function braceDelta(s) {
   return (s.match(/\{/g)?.length || 0) - (s.match(/\}/g)?.length || 0);

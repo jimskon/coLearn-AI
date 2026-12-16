@@ -8,6 +8,7 @@ import 'prismjs/components/prism-c';
 import 'prismjs/components/prism-cpp';
 import 'prismjs/components/prism-python';
 import { FILE_KEY_PREFIX, fileLanguage, isFileResponseKey } from '../utils/fileBlocks';
+import { questionKey } from '../utils/parseSheet';
 import { collapseUnchanged, countChanges, diffLines } from '../utils/lineDiff';
 
 function asString(value) {
@@ -128,7 +129,7 @@ function buildQuestionList(groups = []) {
     const blocks = [group?.intro, ...(group?.content || [])];
     for (const block of blocks) {
       if (block?.type !== 'question') continue;
-      const qid = `${block.groupId}${block.id}`;
+      const qid = questionKey(block);
       out.push({ qid, block });
     }
   }

@@ -5,6 +5,7 @@
 const { parseScoreSpec } = require('./scoreSpec');
 const { collapseBracedCommands } = require('../../shared/collapseBracedCommands.cjs');
 const { outlineActivity } = require('../../shared/questionEngine.cjs');
+const { questionOpen } = require('../../shared/activityGrammar.cjs');
 
 function parseTestQuestionsFromLines(lines) {
   const questions = [];
@@ -73,9 +74,10 @@ function parseTestQuestionsFromLines(lines) {
       continue;
     }
 
-    if (trimmed.startsWith('\\question{') && nameAtLine.has(idx + 1)) {
+    const opened = questionOpen(trimmed);
+    if (opened && nameAtLine.has(idx + 1)) {
       finishQuestion();
-      const match = trimmed.match(/^\\question\{([\s\S]*?)\}\s*$/);
+      const match = opened.plain.match(/^\\question\{([\s\S]*?)\}\s*$/);
       currentQuestion = {
         name: nameAtLine.get(idx + 1),
         questionText: String(match?.[1] || '').trim(),

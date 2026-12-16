@@ -35,6 +35,8 @@ import { fileLanguage, fileResponseKey, isSaveableFilename, parseFileOptions } f
 import { readBracedArg } from './bracedArg';
 import codeBlockFamilies from '../../../shared/codeBlockFamilies.cjs';
 import activityGrammar from '../../../shared/activityGrammar.cjs';
+import collapseModule from '../../../shared/collapseBracedCommands.cjs';
+import questionEngine from '../../../shared/questionEngine.cjs';
 import { questionTypeLabel } from './questionTypes';
 
 const { closesBlock, familyOfCloser } = codeBlockFamilies;
@@ -236,7 +238,7 @@ export function readAiTranscript(prefill, baseQid) {
 // form a single thread and land under the right question in the history report.
 export function aiBaseQidFor(aiBlock, questionBlock) {
   if (questionBlock?.groupId != null && questionBlock?.id) {
-    return `${questionBlock.groupId}${questionBlock.id}`;
+    return questionKey(questionBlock);
   }
   // Standalone (group-level) AI panel: `2ai`, `2aib`, `2aic`, ... Always
   // digits-then-letters so it satisfies the server's question_id validator.
@@ -567,36 +569,19 @@ export function InlineAiAssistBlock({
   );
 }
 
-// Joins multi-line \tag{...} blocks into single logical lines by balancing braces.
-// Keeps everything else as-is. Works for any \SomeTag{ ... } (including section*, link, image, etc.)
-function collapseBracedCommands(rawLines) {
-  const startsTag = (s) =>
-    /^\s*\\(?:title|name|activitycontext|studentlevel|aicodeguidance|aimode|mode|text|section\*?|questiongroup|question|responsemode|multiplechoice|choice|sampleresponses|feedbackprompt|followupprompt|info|table|image|link|file|pythonturtle|pythonremote|cpp|include)\{/.test(s);
-  const out = [];
-  let buf = null;
-  let depth = 0;
+// Multi-line \tag{...} commands are joined into single logical lines by the
+// shared joiner, the same one the server's readers use.
+const { collapseBracedCommands } = collapseModule;
 
-  const braceDelta = (s) =>
-    (s.match(/\{/g)?.length || 0) - (s.match(/\}/g)?.length || 0);
-
-  for (const line of rawLines) {
-    if (buf === null) {
-      if (startsTag(line)) {
-        buf = line;
-        depth = braceDelta(line);
-        if (depth <= 0) { out.push(buf); buf = null; }
-      } else {
-        out.push(line);
-      }
-    } else {
-      // keep line breaks so you can render them later
-      buf += "\n" + line;
-      depth += braceDelta(line);
-      if (depth <= 0) { out.push(buf); buf = null; }
-    }
-  }
-  if (buf !== null) out.push(buf); // unclosed—let downstream code surface gracefully
-  return out;
+/**
+ * The key a question's answers are stored under: its name. A question written
+ * \question[2a]{...} keeps that name wherever it sits; an unnamed question is
+ * named by its position, group number + letter. Use this, never
+ * `${block.groupId}${block.id}`, which is only the position.
+ */
+export function questionKey(block) {
+  if (block?.qid) return block.qid;
+  return `${block?.groupId ?? ''}${block?.id ?? ''}`;
 }
 
 function parseCommandArgs(line, commandName) {
@@ -873,6 +858,16 @@ export function parseSheetToBlocks(lines, options = {}) {
       context: context || null
     });
   };
+
+  // Question names come from the question engine, the reader the server uses
+  // for grading and research, so the page and the server always agree on the
+  // key each answer is stored under. Its naming problems (bad or duplicate
+  // names, unnamed questions among named ones) are reported here too.
+  const questionOutline = questionEngine.outlineActivity(lines, { collapsed: true });
+  const questionAtLine = new Map(questionOutline.questions.map((q) => [q.line, q]));
+  for (const nameIssue of questionOutline.issues.filter((i) => i.kind === 'name')) {
+    pushIssue(nameIssue.level, nameIssue.line, nameIssue.message, lines[nameIssue.line - 1] || null);
+  }
   const normalizeMode = (rawMode) => {
     const mode = String(rawMode || '').trim().toLowerCase();
 
@@ -1813,7 +1808,8 @@ export function parseSheetToBlocks(lines, options = {}) {
 
       continue;
     }
-    if (trimmed.startsWith('\\question{')) {
+    const questionOpening = activityGrammar.questionOpen(trimmed);
+    if (questionOpening) {
       if (!inGroup) {
         pushIssue('error', lineNo, '\\question found outside of any \\questiongroup. (All interactive content must be inside a group.)', line);
       }
@@ -1821,19 +1817,27 @@ export function parseSheetToBlocks(lines, options = {}) {
         pushIssue('error', lineNo, 'New \\question started before previous \\question was closed. Missing \\endquestion.', line);
       }
 
-      const open = trimmed.indexOf('{');
-      const close = trimmed.lastIndexOf('}');
+      const plain = questionOpening.plain; // without any [name]
+      const open = plain.indexOf('{');
+      const close = plain.lastIndexOf('}');
       const raw = (open >= 0 && close > open)
-        ? trimmed.slice(open + 1, close)
-        : trimmed.slice(open + 1);
+        ? plain.slice(open + 1, close)
+        : plain.slice(open + 1);
 
       const id = String.fromCharCode(questionLetterCode++);
       const rawClean = raw.trimStart();
+      const engineQuestion = questionAtLine.get(lineNo);
 
       currentQuestion = {
         type: 'question',
         id,
         groupId: groupNumber,
+        // The answer key (see questionKey). id and groupId stay the position,
+        // used for display and for which group the question is in.
+        qid: engineQuestion?.name || `${groupNumber}${id}`,
+        named: questionOpening.named,
+        // The name exactly as written, so editors can write it back unchanged.
+        questionName: questionOpening.named ? questionOpening.name : null,
         previewKey: `question:${groupNumber}:${id}`,
         label: `${id}.`,
         responseId: responseId++,
@@ -3185,7 +3189,7 @@ export function renderBlocks(blocks, options = {}) {
         if (cb.lang === 'cpp') codeIndicesByLang.cpp.push(cb.index);
       });
 
-      const responseKey = `${block.groupId}${block.id}`;
+      const responseKey = questionKey(block);
       const followupAppeared = !!followupsShown?.[responseKey];
       const groupComplete = prefill?.[`${responseKey}S`] === 'complete';
       const unansweredMessage = unansweredShown?.[responseKey];
@@ -3333,10 +3337,10 @@ export function renderBlocks(blocks, options = {}) {
               py.type === 'pythonremote' ? ActivityRemotePythonBlock : ActivityPythonBlock;
             const remotePythonEnabled = runtimeFeatures.remotePython ?? true;
             const cbIndex = codeIndicesByLang.python[i] ?? (i + 1);
-            const responseKey = `${block.groupId}${block.id}code${cbIndex}`;
+            const responseKey = `${questionKey(block)}code${cbIndex}`;
             const savedResponse = prefill?.[responseKey]?.response || py.content;
             const isTurtle = py.type === 'pythonturtle';
-            const turtleId = isTurtle ? `sk-turtle-${block.groupId}${block.id}-${i}` : null;
+            const turtleId = isTurtle ? `sk-turtle-${questionKey(block)}-${i}` : null;
             const w = py.width ?? 600;
             const h = py.height ?? 400;
             const isCodeOnly = !block.hasTextResponse && !block.hasTableResponse;
@@ -3428,7 +3432,7 @@ export function renderBlocks(blocks, options = {}) {
           {block.cppBlocks?.map((cpp, i) => {
             const codeAnchorRef = React.createRef();
             const cbIndex = codeIndicesByLang.cpp[i] ?? (i + 1);
-            const responseKey = `${block.groupId}${block.id}code${cbIndex}`;
+            const responseKey = `${questionKey(block)}code${cbIndex}`;
 
             const saved = prefill?.[responseKey]?.response || cpp.content;
             const includeFiles = cpp.includeFiles || null;
@@ -3524,7 +3528,7 @@ export function renderBlocks(blocks, options = {}) {
                   {table.rows.map((row, ri) => (
                     <tr key={`row-${ri}`}>
                       {row.map((cell, ci) => {
-                        const cellKey = `${block.groupId}${block.id}table${i}cell${ri}_${ci}`;
+                        const cellKey = `${questionKey(block)}table${i}cell${ri}_${ci}`;
                         if (cell.type === 'input') {
                           return (
                             <td key={cellKey}>

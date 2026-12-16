@@ -283,8 +283,11 @@ export function serializeQuestionComponent(sourceText, block, edits, selectedCod
   // A new \questiontype goes last, where it is conventionally written.
   const trailing = placed.has('questiontype') ? [] : fieldLines.questiontype;
 
+  // Write a named question's name back unchanged: dropping it would rename the
+  // question and detach its stored answers.
+  const nameBracket = block?.named && block?.questionName ? `[${block.questionName}]` : '';
   const serialized = [
-    `\\question{${prompt}}`,
+    `\\question${nameBracket}{${prompt}}`,
     ...introduced,
     ...rebuiltBody,
     ...trailing,

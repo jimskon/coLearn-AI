@@ -7,7 +7,7 @@
 //   test / practice / assignment -> scored grading (/grade-test-question)
 import React, { useMemo, useRef, useState } from 'react';
 import { Modal, Button, ButtonGroup, Table, Badge, Alert, ProgressBar } from 'react-bootstrap';
-import { parseSheetToBlocks } from '../../utils/parseSheet';
+import { parseSheetToBlocks, questionKey } from '../../utils/parseSheet';
 import { runSkulptCode } from '../../utils/runSkulptCode';
 import { editedFilesUsedBy } from '../../utils/fileBlocks';
 import htmlText from '../../../../shared/stripHtml.cjs';
@@ -278,7 +278,7 @@ export default function TrialRunModal({ show, onHide, sourceText = '', features 
 
   // What a question needs, or a finished row when it is not checked.
   function prepare(q) {
-    const qid = `${q.groupId}${q.id}`;
+    const qid = questionKey(q);
     const base = { qid, status: 'skip', detail: '', feedback: '', score: '', attempts: [] };
     const max = maxPoints(q.scores);
 
@@ -574,7 +574,7 @@ export default function TrialRunModal({ show, onHide, sourceText = '', features 
     for (let i = 0; i < questions.length; i += 1) {
       if (stopRef.current) break;
       const q = questions[i];
-      const qid = `${q.groupId}${q.id}`;
+      const qid = questionKey(q);
       setProgress({ done: i, total: questions.length, current: qid });
       let r;
       try {
@@ -600,7 +600,7 @@ export default function TrialRunModal({ show, onHide, sourceText = '', features 
     for (let n = 0; n < todo.length; n += 1) {
       if (stopRef.current) break;
       const i = todo[n];
-      const q = questions.find((x) => `${x.groupId}${x.id}` === out[i].qid);
+      const q = questions.find((x) => questionKey(x) === out[i].qid);
       if (!q) continue;
       setProgress({ done: n, total: todo.length, current: out[i].qid });
       try {
@@ -616,7 +616,7 @@ export default function TrialRunModal({ show, onHide, sourceText = '', features 
 
   // Re-run one row (for example after applying a fix), with the current text.
   async function rerunOne(qid) {
-    const q = questions.find((x) => `${x.groupId}${x.id}` === qid);
+    const q = questions.find((x) => questionKey(x) === qid);
     if (!q) return;
     if (!ctxRef.current) {
       const starters = starterFiles(blocks);
@@ -791,7 +791,7 @@ export default function TrialRunModal({ show, onHide, sourceText = '', features 
                             variant="outline-primary"
                             title="Select this question in the editor and ask AI Revise This Question for a fix based on this result"
                             onClick={() => {
-                              const q = questions.find((x) => `${x.groupId}${x.id}` === r.qid);
+                              const q = questions.find((x) => questionKey(x) === r.qid);
                               if (q) onFixQuestion({ groupId: q.groupId, id: q.id, request: buildFixRequest(r, mode, graded) });
                             }}
                           >

@@ -42,6 +42,7 @@ import { questionTypeLabel } from './questionTypes';
 const { closesBlock, familyOfCloser } = codeBlockFamilies;
 const AI_MODE_FLAGS = new Set(activityGrammar.COMMA_LIST_VALUES.aimode.values);
 const QUESTION_TYPES = new Set(activityGrammar.ENUMS.questiontype);
+const COGNITIVE_TAGS = new Set(activityGrammar.ENUMS.cognitivetag);
 
 function unsupportedAiModeFlags(value = '') {
   return String(value || '')
@@ -2031,6 +2032,27 @@ export function parseSheetToBlocks(lines, options = {}) {
       continue;
     }
 
+    // Optional research tag; absent means 'unknown'. Never changes behavior.
+    if (trimmed.startsWith('\\cognitivetag{')) {
+      if (!currentQuestion) {
+        pushIssue('warn', lineNo, '\\cognitivetag found outside of a \\question. Ignoring.', line);
+        continue;
+      }
+      const match = trimmed.match(/^\\cognitivetag\{([\s\S]*?)\}\s*$/);
+      const cognitiveTag = String(match?.[1] || '').trim().toLowerCase();
+      if (!COGNITIVE_TAGS.has(cognitiveTag)) {
+        pushIssue(
+          'warn',
+          lineNo,
+          `Unknown \\cognitivetag{${cognitiveTag}}. Use one of: ${[...COGNITIVE_TAGS].join(', ')}.`,
+          line
+        );
+        continue;
+      }
+      currentQuestion.cognitiveTag = cognitiveTag;
+      continue;
+    }
+
     if (trimmed.startsWith('\\responsemode{')) {
       if (!currentQuestion) {
         pushIssue('error', lineNo, '\\responsemode found outside of a \\question.', line);
@@ -3297,6 +3319,14 @@ export function renderBlocks(blocks, options = {}) {
                 title="Question type, used only by Research Statistics"
               >
                 {block.questionType ? questionTypeLabel(block.questionType) : 'No type'}
+              </span>
+            )}
+            {runMode === 'preview' && block.cognitiveTag && (
+              <span
+                className="badge border ms-1 bg-secondary-subtle text-secondary-emphasis"
+                title="Cognitive tag, used only by Research Statistics"
+              >
+                {block.cognitiveTag}
               </span>
             )}
             {lockMainResponse && (

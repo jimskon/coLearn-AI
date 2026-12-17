@@ -7,6 +7,7 @@ import activityGrammar from '../../../../shared/activityGrammar.cjs';
 
 const RESEARCH_ROLES = ['root', 'instructor', 'creator'];
 const QUESTION_TYPES = [...activityGrammar.ENUMS.questiontype, 'unknown'];
+const COGNITIVE_TAGS = [...activityGrammar.ENUMS.cognitivetag, 'unknown'];
 // Authored \mode of an activity. Research studies group activities by default.
 const ACTIVITY_TYPES = [
   { key: 'group', label: 'Group' },
@@ -24,7 +25,7 @@ export const RESEARCH_TABS = [
   { path: 'revision', label: 'Revision' },
   { path: 'time', label: 'Time' },
   { path: 'group-size', label: 'Group Size' },
-  { path: 'question-type', label: 'Question Type' },
+  { path: 'question-type', label: 'Question Type & Tag' },
   { path: 'over-time', label: 'Over Time' },
   { path: 'interventions', label: 'Interventions' },
   { path: 'exports', label: 'Exports' },
@@ -40,6 +41,7 @@ function readSelection(params) {
     activityTypes: (params.get('types') || DEFAULT_TYPES).split(',').filter((t) => ACTIVITY_TYPES.some((x) => x.key === t)),
     groupSize: params.get('size') || 'all',
     questionType: params.get('qtype') || 'all',
+    cognitiveTag: params.get('ctag') || 'all',
     idleMinutes: params.get('idle') || '10',
     breakMinutes: params.get('break') || '30',
     maxSessionMinutes: params.get('session') || '60',
@@ -58,6 +60,7 @@ function writeSelection(params, selection) {
   set('types', ACTIVITY_TYPES.map((t) => t.key).filter((k) => selection.activityTypes.includes(k)).join(','), DEFAULT_TYPES);
   set('size', selection.groupSize, 'all');
   set('qtype', selection.questionType, 'all');
+  set('ctag', selection.cognitiveTag, 'all');
   set('idle', String(selection.idleMinutes), '10');
   set('break', String(selection.breakMinutes), '30');
   set('session', String(selection.maxSessionMinutes), '60');
@@ -279,6 +282,13 @@ export default function ResearchLayout() {
               <Form.Select size="sm" value={draft.questionType} onChange={(e) => setDraft((d) => ({ ...d, questionType: e.target.value }))}>
                 <option value="all">All</option>
                 {QUESTION_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
+              </Form.Select>
+            </Col>
+            <Col xs={6} md={2}>
+              <Form.Label className="small mb-0">Cognitive tag</Form.Label>
+              <Form.Select size="sm" value={draft.cognitiveTag} onChange={(e) => setDraft((d) => ({ ...d, cognitiveTag: e.target.value }))}>
+                <option value="all">All</option>
+                {COGNITIVE_TAGS.map((t) => <option key={t} value={t}>{t}</option>)}
               </Form.Select>
             </Col>
             <Col xs={6} md={1}>

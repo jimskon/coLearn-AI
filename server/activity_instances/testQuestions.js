@@ -148,6 +148,9 @@ function parseTestQuestionsFromLines(lines) {
       continue;
     }
 
+    // Research metadata, never part of what the grader reads.
+    if (/^\\(questiontype|cognitivetag)\{/i.test(trimmed)) continue;
+
     if (!trimmed.startsWith('\\end')) {
       currentQuestion.questionText = currentQuestion.questionText
         ? `${currentQuestion.questionText} ${trimmed}`

@@ -77,6 +77,19 @@ test('question serializer changes or removes \\questiontype from the inspector',
   assert.doesNotMatch(removed.split('\\endquestion')[0], /questiontype/);
 });
 
+test('question serializer keeps \\cognitivetag verbatim through an edit', () => {
+  const source = String.raw`\questiongroup{Loops}
+\question{What prints?}
+\questiontype{output_prediction}
+\cognitivetag{mechanistic}
+\textresponse{2}
+\endquestion
+\endquestiongroup`;
+  const block = { questionType: 'output_prediction', sourceMeta: { questionLine: 2, endQuestionLine: 6 } };
+  const result = serializeQuestionComponent(source, block, typedEdits('code_reading', 'What is printed?'));
+  assert.match(result, /\\question\{What is printed\?\}\n\\questiontype\{code_reading\}\n\\cognitivetag\{mechanistic\}\n\\textresponse\{2\}/);
+});
+
 test('question serializer adds a new \\questiontype just before \\endquestion', () => {
   const untypedBlock = { sourceMeta: { questionLine: 6, endQuestionLine: 8 } };
   const result = serializeQuestionComponent(typedSource, untypedBlock, typedEdits('reflection', 'Untyped'));

@@ -72,6 +72,7 @@ function parseOptions(params = {}) {
     activityTypes: parseActivityTypes(params.activityTypes),
     groupSize: SIZE_BUCKETS.includes(String(params.groupSize)) ? String(params.groupSize) : 'all',
     questionType: params.questionType ? String(params.questionType) : 'all',
+    cognitiveTag: params.cognitiveTag ? String(params.cognitiveTag) : 'all',
     reconstruct: {
       idleThresholdMs: idleMinutes * 60000,
       sessionBreakMs: breakMinutes * 60000,
@@ -131,11 +132,14 @@ function buildRuns(trace, reconstructOptions = {}) {
   return runs;
 }
 
-function applyFilters(runs, { groupSize, questionType }) {
+function applyFilters(runs, { groupSize, questionType, cognitiveTag = 'all' }) {
   let out = runs;
   if (groupSize !== 'all') out = out.filter((r) => sizeBucket(r.groupSize) === groupSize);
   if (questionType !== 'all') {
     out = out.map((r) => ({ ...r, rec: { ...r.rec, questions: r.rec.questions.filter((q) => q.questionType === questionType) } }));
+  }
+  if (cognitiveTag !== 'all') {
+    out = out.map((r) => ({ ...r, rec: { ...r.rec, questions: r.rec.questions.filter((q) => (q.cognitiveTag || 'unknown') === cognitiveTag) } }));
   }
   return out;
 }
@@ -161,6 +165,7 @@ async function computeForCourses(db, courseIds, params = {}) {
       activityTypes: options.activityTypes,
       groupSize: options.groupSize,
       questionType: options.questionType,
+      cognitiveTag: options.cognitiveTag,
       idleMinutes: options.idleMinutes,
       breakMinutes: options.breakMinutes,
       maxSessionMinutes: options.maxSessionMinutes,
@@ -230,6 +235,7 @@ async function reconstructRun(db, courseId, instanceId, params = {}) {
     questions: rec.questions.map((q) => ({
       qid: q.qid,
       questionType: q.questionType,
+      cognitiveTag: q.cognitiveTag,
       hasCode: q.hasCode,
       isSurvey: q.isSurvey,
       outcome: q.outcome,
@@ -294,6 +300,7 @@ async function activitySummary(db, courseId, activityId) {
       groupNum: mq.groupNum,
       sectionIndex: mq.sectionIndex,
       questionType: mq.questionType,
+      cognitiveTag: mq.cognitiveTag,
       hasCode: !!mq.hasCode,
       isSurvey: !!mq.isSurvey,
       reached: perRun.length,

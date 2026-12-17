@@ -102,6 +102,21 @@ test('multi-select surveys and graded multiple choice are told apart', () => {
   assert.equal(meta.questions.get('1b').isSurvey, false);
 });
 
+test('\\cognitivetag is read per question; unknown values and untagged questions are unknown', () => {
+  const meta = extractActivityResearchMeta([
+    '\\questiongroup{G}',
+    '\\question{A}', '\\questiontype{debugging}', '\\cognitivetag{Applied}', '\\endquestion',
+    '\\question{B}', '\\cognitivetag{deep}', '\\endquestion',
+    '\\question{C}', '\\endquestion',
+    '\\endquestiongroup',
+  ].join('\n'));
+  assert.deepEqual([...meta.questions.keys()], ['1a', '1b', '1c']);
+  assert.equal(meta.questions.get('1a').cognitiveTag, 'applied');
+  assert.equal(meta.questions.get('1a').questionType, 'debugging');
+  assert.equal(meta.questions.get('1b').cognitiveTag, 'unknown');
+  assert.equal(meta.questions.get('1c').cognitiveTag, 'unknown');
+});
+
 test('\\questiontype is not mistaken for \\question or \\questiongroup', () => {
   const meta = extractActivityResearchMeta('\\questiongroup{G}\n\\question{Q}\n\\questiontype{debugging}\n\\endquestion\n\\endquestiongroup');
   assert.deepEqual([...meta.questions.keys()], ['1a']);

@@ -102,6 +102,7 @@ export function toAggregateCsv(result) {
   };
   addGroups('group_size', b.groupSize);
   addGroups('question_type', b.questionType);
+  addGroups('cognitive_tag', b.cognitiveTag);
   for (const [by, groups] of Object.entries(b.overTime || {})) addGroups(`over_time_${by}`, groups);
   for (const [key, value] of Object.entries(result?.excluded || {})) {
     rows.push(metricRow('excluded', '', '', { key, label: key, kind: 'count', value }));

@@ -27,6 +27,7 @@ router.post('/:id/activities/import-google-export', requireAuth, classController
 router.post('/:id/activities/replace-bundle', requireAuth, classController.replaceActivitiesBundle);
 router.post('/:id/creator-draft', classController.createCreatorDraft);
 router.post('/:id/creator-draft/:activityId/revise-question', classController.reviseCreatorQuestion);
+router.get('/:id/creator-draft/:activityId/question-names', requireAuth, classController.getUsedQuestionNames);
 router.put('/:id/activities/:activityName', classController.updateActivityForClass);
 router.delete('/:classId/activities/:activityId', classController.deleteActivityFromClass);
 

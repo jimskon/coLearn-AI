@@ -11,6 +11,7 @@
  */
 const grammar = require('./activityGrammar.cjs');
 const { collapseBracedCommands } = require('./collapseBracedCommands.cjs');
+const { outlineActivity } = require('./questionEngine.cjs');
 
 const QUESTION_TYPES = new Set(grammar.ENUMS.questiontype);
 
@@ -34,12 +35,15 @@ function braceArgs(line) {
 function extractActivityResearchMeta(source) {
   // Join multi-line commands as the page does, so a two-line answer key counts.
   const lines = collapseBracedCommands(Array.isArray(source) ? source : String(source || '').split(/\r?\n/));
+  // Which lines start a group or a question, and each question's name, come
+  // from the question engine: the numbering every stored answer uses.
+  const outline = outlineActivity(lines, { collapsed: true });
+  const groupLines = new Set(outline.groups.map((g) => g.line));
+  const questionAtLine = new Map(outline.questions.map((q) => [q.line, q]));
 
   const questions = new Map();
   const groups = [];
   const sections = [];
-  let groupNum = 0;
-  let letterCode = 97;
   let sectionIndex = null;
   let current = null; // question being read
   let mc = null; // { correct, scored } for the current \multiplechoice
@@ -54,7 +58,9 @@ function extractActivityResearchMeta(source) {
     mc = null;
   };
 
-  for (const raw of lines) {
+  for (let idx = 0; idx < lines.length; idx += 1) {
+    const raw = lines[idx];
+    const lineNo = idx + 1;
     const line = String(raw || '').trim();
     // Raw markup of the current question, and of each group's text before its
     // first question (shown with response histories for coding answers).
@@ -75,11 +81,9 @@ function extractActivityResearchMeta(source) {
     }
 
     // Check \questiongroup and \questiontype before \question: all share a prefix.
-    if (/^\\questiongroup\b/.test(line)) {
+    if (groupLines.has(lineNo)) {
       finishQuestion();
-      groupNum += 1;
-      letterCode = 97;
-      groups.push({ groupNum, sectionIndex, introLines: [], collectingIntro: true });
+      groups.push({ groupNum: groups.length + 1, sectionIndex, introLines: [], collectingIntro: true });
       continue;
     }
 
@@ -89,19 +93,18 @@ function extractActivityResearchMeta(source) {
       continue;
     }
 
-    if (/^\\question\{/.test(line)) {
+    if (questionAtLine.has(lineNo)) {
+      const engineQuestion = questionAtLine.get(lineNo);
       finishQuestion();
       const group = groups[groups.length - 1];
       if (group?.collectingIntro) {
         group.introLines.pop(); // this \question line
         group.collectingIntro = false;
       }
-      const letter = String.fromCharCode(letterCode);
-      letterCode += 1;
       current = {
-        qid: `${groupNum}${letter}`,
-        groupNum,
-        letter,
+        qid: engineQuestion.name,
+        groupNum: engineQuestion.group,
+        letter: engineQuestion.letter,
         sectionIndex,
         questionType: 'unknown',
         hasCode: false,

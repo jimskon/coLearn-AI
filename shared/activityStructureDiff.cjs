@@ -19,9 +19,16 @@
   if (typeof module === 'object' && module.exports) module.exports = api;
   if (root) root.coLearnActivityStructureDiff = api;
 }(typeof globalThis !== 'undefined' ? globalThis : this, function factory() {
-  const grammar = (typeof require === 'function')
+  const hasRequire = typeof require === 'function';
+  const grammar = hasRequire
     ? require('./activityGrammar.cjs')
     : (typeof globalThis !== 'undefined' ? globalThis.coLearnActivityGrammar : null);
+  const engine = hasRequire
+    ? require('./questionEngine.cjs')
+    : (typeof globalThis !== 'undefined' ? globalThis.coLearnQuestionEngine : null);
+  const collapse = hasRequire
+    ? require('./collapseBracedCommands.cjs')
+    : (typeof globalThis !== 'undefined' ? globalThis.coLearnCollapseBracedCommands : null);
 
   const FIELD_LABELS = {
     sampleresponses: 'sample answer',
@@ -51,20 +58,23 @@
    * point is to inspect output that may be damaged.
    */
   function inventoryActivity(text) {
-    const lines = String(text || '').replace(/\r\n?/g, '\n').split('\n');
+    // Join multi-line commands as the page does; question groups and question
+    // names come from the question engine, so they match the stored answers.
+    const lines = collapse.collapseBracedCommands(String(text || '').replace(/\r\n?/g, '\n').split('\n'));
+    const outline = engine.outlineActivity(lines, { collapsed: true });
+    const nameAtLine = new Map(outline.questions.map((q) => [q.line, q.name]));
 
     const questions = new Map();
     let sections = 0;
-    let groups = 0;
+    const groups = outline.groups.length;
     let aiBlocks = 0;
 
-    let letterCode = 97;
     let current = null;
     let inCode = false;
     let skipUntil = '';
 
-    for (const raw of lines) {
-      const line = trimmedOf(raw);
+    for (let idx = 0; idx < lines.length; idx += 1) {
+      const line = trimmedOf(lines[idx]);
 
       // Code and file contents are opaque: markup-looking text inside them is
       // content, not structure.
@@ -87,17 +97,13 @@
 
       if (name === 'section') { sections += 1; continue; }
 
-      if (name === 'questiongroup') {
-        groups += 1;
-        letterCode = 97;
-        continue;
-      }
+      if (name === 'questiongroup') continue;
 
       if (name === 'ai') { aiBlocks += 1; continue; }
 
       if (name === 'question') {
-        const qid = `${groups}${String.fromCharCode(letterCode)}`;
-        letterCode += 1;
+        const qid = nameAtLine.get(idx + 1);
+        if (!qid) continue; // not a question on the page (e.g. no opening brace)
         current = {
           qid,
           prompt: braceArgument(line),

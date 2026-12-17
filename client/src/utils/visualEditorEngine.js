@@ -165,7 +165,7 @@ function buildSectionTree(blocks, sourceLines) {
 
       // Extract raw prompt from source line
       const rawPrompt = qStartLine
-        ? extractRawTitle(sourceLines, qStartLine, /^\\question\{([\s\S]*?)\}/)
+        ? extractRawTitle(sourceLines, qStartLine, /^\\question(?:\[[^\]\n{}]*\])?\{([\s\S]*?)\}/)
         : '';
 
       sections[sectionIdx].groups[groupIdx].questions.push({
@@ -230,7 +230,7 @@ export function parseRawQuestion(rawLines) {
 
   // First line: \question{prompt}
   const firstTrimmed = rawLines[0].trim();
-  const qm = firstTrimmed.match(/^\\question\{([\s\S]*?)\}$/);
+  const qm = firstTrimmed.match(/^\\question(?:\[[^\]\n{}]*\])?\{([\s\S]*?)\}$/);
   result.prompt = qm ? qm[1] : firstTrimmed;
 
   let inPython = false, inCpp = false, inMC = false, inScore = false;

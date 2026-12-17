@@ -11,6 +11,7 @@ const { parseScoreSpec } = require('./scoreSpec');
 const { randomUUID } = require('crypto');
 const { isFileResponseKey } = require('../utils/questionId');
 const { parseTestQuestionsFromLines, redactMultipleChoiceAnswers } = require('./testQuestions');
+const { countGroups, outlineActivity } = require('../../shared/questionEngine.cjs');
 const { filterAccessibleCourses } = require('../research/access');
 const { ensureEndedAtSchema, instanceEndedAt, rejectIfEnded } = require('../utils/instanceEnded');
 const { TURN_REASONS, recordTurnChange, recordInstructorForceAdvance, recordPauseChange, recordPresenceChange } = require('../utils/turnEvents');
@@ -105,11 +106,11 @@ async function deleteInstanceRowsIfPresent(conn, tableName, columnName, instance
   await conn.query(`DELETE FROM ${tableName} WHERE ${columnName} = ?`, [instanceId]);
 }
 
+// Groups as the run page counts them (the question engine), at least 1. Not a
+// raw line count: a "\questiongroup" swallowed by an unclosed brace, or sitting
+// inside a code block, is no group on the page.
 function countQuestionGroups(lines = []) {
-  const count = (Array.isArray(lines) ? lines : [])
-    .filter((line) => String(line || '').trimStart().startsWith('\\questiongroup'))
-    .length;
-  return count > 0 ? count : 1;
+  return countGroups(Array.isArray(lines) ? lines : []);
 }
 
 function appendReferenceAnswer(feedback, label, answer) {
@@ -166,9 +167,7 @@ async function syncTotalGroupsFromSource(conn, instanceId, activitySource, fallb
     // appear to do nothing and the student stays on the same question.
     //
     // Keep whatever we already knew instead of overwriting it with a guess.
-    const rawGroupCount = (Array.isArray(lines) ? lines : [])
-      .filter((line) => String(line || '').trimStart().startsWith('\\questiongroup'))
-      .length;
+    const rawGroupCount = outlineActivity(Array.isArray(lines) ? lines : []).groups.length;
 
     if (rawGroupCount === 0) {
       console.warn('⚠️ Refusing to rewrite total_groups: no \\questiongroup lines found in activity source.', {
@@ -2940,11 +2939,11 @@ async function loadTestQuestionsForInstance(instanceId) {
     const line = raw.trim();
     let qIndex = 0;
     // New question
-    // New question (must be \question{...})
-    if (/^\\question\{/.test(line)) {
+    // New question: \question{...} or \question[name]{...}
+    if (/^\\question(?:\[[^\]\n{}]*\])?\{/.test(line)) {
       if (current) questions.push(current);
 
-      const m = line.match(/^\\question\{([\s\S]*?)\}\s*$/);
+      const m = line.match(/^\\question(?:\[[^\]\n{}]*\])?\{([\s\S]*?)\}\s*$/);
       const qText = m ? m[1].trim() : ''; // if multi-paragraph, you'll append later
       current = { id: null, text: qText, scores: {} };
       continue;
@@ -3145,6 +3144,7 @@ async function submitTest(req, res) {
     );
     const sourceLines = sourceRow ? await loadActivitySourceLines(sourceRow) : [];
     const parsedQuestions = parseTestQuestionsFromLines(sourceLines);
+    const parsedByName = new Map(parsedQuestions.map((pq) => [pq.name, pq]));
     const gradingFiles = buildGradingFiles(parseStarterFiles(sourceLines), answers);
 
     // Practice checks grade without submitting. Only honored for activities
@@ -3168,13 +3168,14 @@ async function submitTest(req, res) {
         continue;
       }
 
-      // A single-question check still receives every question, so the
-      // index-based match against the source stays aligned.
       if (isPractice && checkQid && baseId !== checkQid) continue;
 
       const text = q.questionText || q.text || '';
       const scores = normalizeScoreBands(q.scores || {});
-      const sourceQuestion = parsedQuestions[index] || {};
+      // Match the source question by name. Matching by position went wrong
+      // when a question sat outside a group: the page leaves it out of the list
+      // it sends, so every later answer key was read from the wrong question.
+      const sourceQuestion = parsedByName.get(baseId) || parsedQuestions[index] || {};
       const multipleChoice = sourceQuestion.multipleChoice || null;
       const isMultipleChoice = Array.isArray(multipleChoice?.choices) && multipleChoice.choices.length >= 2;
       const isMultipleSelect = multipleChoice?.selectionMode === 'multiple';

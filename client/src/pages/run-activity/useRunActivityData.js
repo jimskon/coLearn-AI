@@ -14,7 +14,7 @@ const RELOAD_BURST_WINDOW_MS = 4000;
 const RELOAD_BURST_COOLDOWN_MS = 5000;
 
 import { API_BASE_URL } from '../../config';
-import { parseSheetToBlocks } from '../../utils/parseSheet';
+import { parseSheetToBlocks, questionKey } from '../../utils/parseSheet';
 import { parseUtcDbDatetime } from '../../utils/time';
 import { fileResponseKey } from '../../utils/fileBlocks';
 
@@ -462,7 +462,7 @@ export default function useRunActivityData({
         for (const g of grouped) {
           for (const b of [g.intro, ...(g.content || [])]) {
             if (b?.type === 'question') {
-              const qid = `${b.groupId}${b.id}`;
+              const qid = questionKey(b);
               if (
                 isNoAI(b?.followups?.[0]) ||
                 isNoAI(b?.feedback?.[0])

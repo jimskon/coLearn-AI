@@ -220,6 +220,54 @@
     return Object.prototype.hasOwnProperty.call(CONTAINERS, bare(name));
   }
 
+  // \question{prompt} or \question[2a]{prompt}. The bracketed name, when
+  // given, is the question's stable name: its answers are stored under it, so
+  // it stays the same when the question moves. Without one, the name is the
+  // question's position (group number + letter), as it always was.
+  const QUESTION_OPEN = /^\\question(?:\[([^\]\n{}]*)\])?\{/;
+  // A number, then one or two lowercase letters: 2a, 3c, 2aa. Same shape as a
+  // positional name, so every key pattern that accepts one accepts the other.
+  const QUESTION_NAME = /^[1-9][0-9]*[a-z]{1,2}$/;
+
+  /**
+   * Read a question's opening line. Returns null when the line does not open
+   * a question; otherwise { named, name, plain }: named is whether brackets
+   * were written, name their trimmed text (null when not named), and plain the
+   * line without the brackets ("\\question{...}"), for readers of the prompt.
+   */
+  function questionOpen(line) {
+    const trimmed = String(line || '').trim();
+    const match = trimmed.match(QUESTION_OPEN);
+    if (!match) return null;
+    const named = match[1] !== undefined;
+    return {
+      named,
+      name: named ? match[1].trim() : null,
+      plain: `\\question${trimmed.slice(match[0].length - 1)}`,
+    };
+  }
+
+  function isQuestionName(name) {
+    return QUESTION_NAME.test(String(name ?? ''));
+  }
+
+  /**
+   * The same question markup with its opening line given this name (or no
+   * name, for null). Used to carry a name through edits that rewrite the
+   * question, so they never rename it by accident.
+   */
+  function withQuestionName(markup, name) {
+    const lines = String(markup ?? '').split('\n');
+    const index = lines.findIndex((l) => l.trim() !== '');
+    if (index < 0) return String(markup ?? '');
+    const opened = questionOpen(lines[index]);
+    if (!opened) return String(markup ?? '');
+    const indent = lines[index].match(/^\s*/)[0];
+    const body = opened.plain.slice('\\question'.length);
+    lines[index] = `${indent}\\question${name ? `[${name}]` : ''}${body}`;
+    return lines.join('\n');
+  }
+
   /** The command name in a line, without the backslash: '\\score{2,code}' -> 'score'. */
   function commandName(line) {
     const match = String(line || '').trim().match(/^\\([a-zA-Z]+)/);
@@ -274,6 +322,12 @@
     // Containers
     closeTagFor,
     isContainer,
+
+    // Questions
+    QUESTION_OPEN,
+    questionOpen,
+    isQuestionName,
+    withQuestionName,
 
     // Utilities
     commandName,

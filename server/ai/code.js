@@ -82,7 +82,7 @@ function preflightValidateMarkup(docText) {
         }
 
         // --- question tracking ---
-        if (/^\\question\{/.test(t)) {
+        if (/^\\question(?:\[[^\]\n{}]*\])?\{/.test(t)) {
             if (!currentContext.inQGroup) {
                 pushIssue(
                     "QUESTION_OUTSIDE_QUESTIONGROUP",
@@ -326,7 +326,7 @@ function repairPass(docText) {
 
     const startMatchers = [
         { type: "questiongroup", re: /^\\questiongroup\{/ },
-        { type: "question", re: /^\\question\{/ },
+        { type: "question", re: /^\\question(?:\[[^\]\n{}]*\])?\{/ },
         { type: "itemize", re: /^\\begin\{itemize\}/ },
         { type: "file", re: /^\\file\{/ },
         { type: "block", re: /^\\block\{/ },

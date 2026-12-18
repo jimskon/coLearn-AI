@@ -1,10 +1,11 @@
 // client/src/pages/ManageCourseHWPage.jsx
 import React, { useEffect, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { Table, Button, Container, Spinner, Alert } from 'react-bootstrap';
+import { Table, Button, Container, Spinner, Alert, Dropdown } from 'react-bootstrap';
 import { API_BASE_URL } from '../config';
 import { useUser } from '../context/UserContext';
 import { studentsOnlySorted } from '../utils/resultsRoster';
+import { toMoodleGradesCsv, downloadCsv, moodleCsvFilename } from '../utils/moodleCsv';
 
 export default function ManageCourseHWPage() {
   const { courseId } = useParams();
@@ -115,7 +116,33 @@ export default function ManageCourseHWPage() {
 
   return (
     <Container className="mt-4">
-      <h3>HW / Lab Results</h3>
+      <div className="d-flex justify-content-between align-items-center">
+        <h3 className="mb-0">HW / Lab Results</h3>
+        {activities.length > 0 && (
+          <Dropdown align="end">
+            <Dropdown.Toggle size="sm" variant="outline-primary" id="export-hw-csv">
+              Export to CSV
+            </Dropdown.Toggle>
+            <Dropdown.Menu>
+              <Dropdown.Header>For Moodle: Import grades → CSV file</Dropdown.Header>
+              <Dropdown.Item
+                onClick={() =>
+                  downloadCsv(moodleCsvFilename(courseId, 'hw', 'points'), toMoodleGradesCsv(activities, students, { scale: 'points' }))
+                }
+              >
+                Points (set each grade item's max to the assignment's points)
+              </Dropdown.Item>
+              <Dropdown.Item
+                onClick={() =>
+                  downloadCsv(moodleCsvFilename(courseId, 'hw', 'percent'), toMoodleGradesCsv(activities, students, { scale: 'percent' }))
+                }
+              >
+                Percent (0–100, fits Moodle's default max of 100)
+              </Dropdown.Item>
+            </Dropdown.Menu>
+          </Dropdown>
+        )}
+      </div>
 
       {error && (
         <Alert variant="danger" className="mt-3">

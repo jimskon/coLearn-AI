@@ -5,6 +5,7 @@ import { Table, Button, Container, Spinner, Alert } from 'react-bootstrap';
 import { API_BASE_URL } from '../config';
 import { useUser } from '../context/UserContext';
 import { studentsOnlySorted } from '../utils/resultsRoster';
+import { toMoodleGradesCsv, downloadCsv, moodleCsvFilename } from '../utils/moodleCsv';
 
 export default function ManageCourseTestsPage() {
   const { courseId } = useParams();
@@ -127,7 +128,21 @@ export default function ManageCourseTestsPage() {
 
   return (
     <Container className="mt-4">
-      <h3>Test Results</h3>
+      <div className="d-flex justify-content-between align-items-center">
+        <h3 className="mb-0">Test Results</h3>
+        {tests.length > 0 && (
+          <Button
+            variant="outline-primary"
+            size="sm"
+            title="Points per test, one column each, for Moodle's Import grades → CSV file (map Email address to email address)"
+            onClick={() =>
+              downloadCsv(moodleCsvFilename(courseId, 'test'), toMoodleGradesCsv(tests, students))
+            }
+          >
+            Export to CSV
+          </Button>
+        )}
+      </div>
 
       {error && (
         <Alert variant="danger" className="mt-3">

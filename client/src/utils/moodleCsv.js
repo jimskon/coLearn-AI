@@ -2,7 +2,12 @@
 // Grade export for Moodle's "Import grades → CSV file".
 // Moodle matches each row to an account by one identifying column (we use
 // email) and takes one numeric column per grade item. Ungraded work is left
-// blank so the import skips it rather than writing a zero.
+// blank so the import skips it rather than writing a zero, and students with
+// no grades at all are left out (Moodle rejects a file with an unknown user).
+//
+// Scale: 'points' writes points earned (the Moodle item's maximum must match
+// points possible); 'percent' writes 0–100, which fits Moodle's default
+// maximum of 100 for a new grade item.
 
 function csvCell(value) {
   const text = String(value ?? '');
@@ -18,24 +23,30 @@ export function splitName(name) {
   return { first: trimmed.slice(0, i), last: trimmed.slice(i + 1) };
 }
 
-function pointsCell(score) {
+function gradeCell(score, scale) {
   if (!score || score.pointsPossible == null || score.pointsPossible <= 0) return '';
   if (score.pointsEarned == null) return '';
-  const n = Number(score.pointsEarned);
-  if (!Number.isFinite(n)) return '';
-  return String(Math.round(n * 100) / 100);
+  const earned = Number(score.pointsEarned);
+  const possible = Number(score.pointsPossible);
+  if (!Number.isFinite(earned) || !Number.isFinite(possible)) return '';
+  if (scale === 'percent') return String(Math.round((earned / possible) * 1000) / 10);
+  return String(Math.round(earned * 100) / 100);
 }
 
 /**
  * items:    [{ id, title, name }]   one grade column each
  * students: [{ name, email, scores: { [itemId]: { pointsEarned, pointsPossible } } }]
+ * scale:    'points' | 'percent'
  */
-export function toMoodleGradesCsv(items, students) {
+export function toMoodleGradesCsv(items, students, { scale = 'points' } = {}) {
   const header = ['First name', 'Last name', 'Email address', ...items.map((it) => it.title || it.name)];
-  const rows = students.map((s) => {
+  const rows = [];
+  for (const s of students) {
+    const grades = items.map((it) => gradeCell(s.scores?.[it.id], scale));
+    if (grades.every((g) => g === '')) continue;
     const { first, last } = splitName(s.name);
-    return [first, last, s.email || '', ...items.map((it) => pointsCell(s.scores?.[it.id]))];
-  });
+    rows.push([first, last, s.email || '', ...grades]);
+  }
   return [header, ...rows].map((r) => r.map(csvCell).join(',')).join('\n') + '\n';
 }
 
@@ -51,7 +62,7 @@ export function downloadCsv(filename, text) {
   URL.revokeObjectURL(url);
 }
 
-export function moodleCsvFilename(courseId, kind) {
+export function moodleCsvFilename(courseId, kind, scale = 'points') {
   const stamp = new Date().toISOString().slice(0, 10);
-  return `instance-${courseId}-${kind}-grades-moodle-${stamp}.csv`;
+  return `instance-${courseId}-${kind}-${scale}-moodle-${stamp}.csv`;
 }

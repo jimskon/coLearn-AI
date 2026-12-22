@@ -5,6 +5,7 @@ const path = require('node:path');
 const test = require('node:test');
 
 const bcrypt = require('bcrypt');
+const { io } = require('socket.io-client');
 const db = require('../db');
 
 const email = `cookie-${Date.now()}-${Math.random().toString(16).slice(2)}@example.com`;
@@ -75,6 +76,21 @@ test('session cookie: Secure behind https nginx, usable over plain local http', 
   assert.match(secureCookie, /; Secure/);
   assert.match(secureCookie, /; HttpOnly/);
   assert.equal((await whoami(secureCookie, https)).status, 200);
+
+  // Live updates read the same Secure cookie; without it they are refused.
+  const connect = (cookie) => new Promise((resolve) => {
+    const socket = io(base, {
+      transports: ['websocket'],
+      reconnection: false,
+      forceNew: true,
+      extraHeaders: { ...https, ...(cookie ? { Cookie: cookie.split(';')[0] } : {}) },
+    });
+    const done = (result) => { socket.close(); resolve(result); };
+    socket.once('connect', () => done('connected'));
+    socket.once('connect_error', (err) => done(err.data?.code || err.message));
+  });
+  assert.equal(await connect(secureCookie), 'connected');
+  assert.equal(await connect(null), 'signed-out');
 
   const localCookie = await login({});
   assert.doesNotMatch(localCookie, /Secure/);

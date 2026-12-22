@@ -9,19 +9,22 @@ source "$SCRIPT_DIR/db.sh"
 
 cd "$(dirname "$0")/.."
 
-ENV_FILE="server/.env"
+# migrate.js passes the database in DB_* (COLEARN_MIGRATE_ENV=1); read server/.env only without it.
+if [[ "${COLEARN_MIGRATE_ENV:-}" != "1" ]]; then
+  ENV_FILE="server/.env"
 
-if [ ! -f "$ENV_FILE" ]; then
-  echo "ERROR: Could not find $ENV_FILE"
-  exit 1
+  if [ ! -f "$ENV_FILE" ]; then
+    echo "ERROR: Could not find $ENV_FILE"
+    exit 1
+  fi
+
+  export $(grep -E '^(DB_HOST|DB_PORT|DB_USER|DB_PASSWORD|DB_NAME)=' "$ENV_FILE" | xargs)
+
+  : "${DB_HOST:?DB_HOST not set in server/.env}"
+  : "${DB_USER:?DB_USER not set in server/.env}"
+  : "${DB_PASSWORD:?DB_PASSWORD not set in server/.env}"
+  : "${DB_NAME:?DB_NAME not set in server/.env}"
 fi
-
-export $(grep -E '^(DB_HOST|DB_PORT|DB_USER|DB_PASSWORD|DB_NAME)=' "$ENV_FILE" | xargs)
-
-: "${DB_HOST:?DB_HOST not set in server/.env}"
-: "${DB_USER:?DB_USER not set in server/.env}"
-: "${DB_PASSWORD:?DB_PASSWORD not set in server/.env}"
-: "${DB_NAME:?DB_NAME not set in server/.env}"
 DB_PORT="${DB_PORT:-3306}"
 
 echo "Running migration on ${DB_NAME} at ${DB_HOST}:${DB_PORT} ..."

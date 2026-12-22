@@ -9,6 +9,14 @@ source "$SCRIPT_DIR/db.sh"
 
 set -e
 
+# This changes no database: it rewrites the repository's schema.sql, which
+# would leave a server's checkout modified. The migration runner skips it;
+# use scripts/export_schema.sh to regenerate schema.sql on purpose.
+if [[ "${COLEARN_MIGRATE_ENV:-}" == "1" ]]; then
+  echo "Skipped: regenerating schema.sql is not a migration (see scripts/export_schema.sh)."
+  exit 0
+fi
+
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 ENV_FILE="$PROJECT_ROOT/server/.env"

@@ -1,6 +1,6 @@
 {
   "name": "colearn-ai-server",
-  "version": "2.3.0",
+  "version": "2.4.0",
   "description": "Express API server for coLearn-AI",
   "main": "index.js",
   "scripts": {
@@ -9,7 +9,9 @@
     "test:db": "NODE_OPTIONS='--require ./tests/support/testDbGuard.js' node --test --test-concurrency=1 --test-timeout=120000 tests/*.db.test.js",
     "test": "npm run lint:syntax && npm run test:unit && npm run test:db",
     "test:ci": "npm test",
-    "start": "node index.js"
+    "start": "node index.js",
+    "migrate": "node scripts/migrate.js",
+    "fingerprint": "node scripts/fingerprint.js"
   },
   "keywords": [],
   "author": "",

@@ -48,7 +48,7 @@ The recommended install method is the three-stage server install flow in this re
 - [02_app_deploy.sh](02_app_deploy.sh)
 - [03_post_install_check.sh](03_post_install_check.sh)
 
-For a fresh install or a brand-new server, the repo must include an up-to-date `schema.sql` snapshot at the repo root. After importing that snapshot, the install scripts also run `migrations/run-all.sh` so the database lands on the latest schema.
+For a fresh install or a brand-new server, the repo must include an up-to-date `schema.sql` snapshot at the repo root. After importing that snapshot, the install scripts also run `migrations/run-all.sh` so the database lands on the latest schema. Migrations are applied once each and recorded in `schema_migrations`; see [migrations/README.md](migrations/README.md), which also covers the fingerprint check that past work is unchanged after an upgrade.
 
 Typical install flow:
 

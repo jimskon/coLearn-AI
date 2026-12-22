@@ -338,7 +338,7 @@ test('non-root cannot update user roles', async () => {
 test('get user by id returns public user fields', async () => {
   const user = await createUser('student', 'Lookup User');
 
-  const response = await requestJson(null, `/api/users/${user.id}`);
+  const response = await requestJson(user, `/api/users/${user.id}`);
 
   assert.equal(response.status, 200);
   assert.deepEqual(response.body, {
@@ -350,7 +350,8 @@ test('get user by id returns public user fields', async () => {
 });
 
 test('get user by id returns 404 for missing users', async () => {
-  const response = await requestJson(null, '/api/users/99999999');
+  const root = await createUser('root');
+  const response = await requestJson(root, '/api/users/99999999');
 
   assert.equal(response.status, 404);
   assert.deepEqual(response.body, { error: 'User not found' });

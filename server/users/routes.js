@@ -2,6 +2,10 @@
 const express = require('express');
 const router = express.Router();
 const db = require('../db'); // Adjust path if needed
+const requireAuth = require('../middleware/requireAuth');
+const { isStaff, isDemoGuest } = require('../middleware/access');
+
+router.use(requireAuth);
 
 function requireRoot(req, res) {
   if (req.user?.role !== 'root') {
@@ -140,9 +144,27 @@ router.put('/admin/users/:id/role', async (req, res) => {
   res.json({ success: true });
 });
 
+// Yourself, or anyone for staff. Others may look up only the name of someone
+// in one of their own groups (the run page shows who is active).
 router.get('/:id', async (req, res) => {
   const userId = req.params.id;
+  const full = Number(userId) === Number(req.user.id)
+    || (isStaff(req.user) && !isDemoGuest(req.user));
   try {
+    if (!full) {
+      const [[mate]] = await db.query(
+        `SELECT u.id, u.name
+           FROM group_members mine
+           JOIN group_members theirs ON theirs.activity_instance_id = mine.activity_instance_id
+           JOIN users u ON u.id = theirs.student_id
+          WHERE mine.student_id = ? AND theirs.student_id = ?
+          LIMIT 1`,
+        [req.user.id, userId]
+      );
+      if (mate) return res.json(mate);
+      return res.status(403).json({ error: 'You do not have access to this.' });
+    }
+
     const [[user]] = await db.query(
       'SELECT id, name, email, role FROM users WHERE id = ?',
       [userId]

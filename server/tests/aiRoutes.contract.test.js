@@ -50,6 +50,10 @@ function createTestServer(overrides) {
 
   const app = express();
   app.use(express.json());
+  app.use((req, _res, next) => {
+    req.user = { id: 1, role: 'instructor', email: 'instructor@example.com' };
+    next();
+  });
   app.use('/api/ai', router);
 
   const server = http.createServer(app);

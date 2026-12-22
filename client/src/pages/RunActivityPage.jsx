@@ -1119,7 +1119,7 @@ export default function RunActivityPage({
     if (student) {
       setActiveStudentName(student.name);
     } else {
-      fetch(`${API_BASE_URL}/api/users/${activeStudentId}`)
+      fetch(`${API_BASE_URL}/api/users/${activeStudentId}`, { credentials: 'include' })
         .then((res) => res.json())
         .then((userData) => setActiveStudentName(userData.name || '(unknown)'))
         .catch(() => setActiveStudentName('(unknown)'));

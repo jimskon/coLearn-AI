@@ -2,13 +2,19 @@
 const express = require('express');
 const router = express.Router();
 const { recordActivity } = require('../research/activityRecorder');
+const requireAuth = require('../middleware/requireAuth');
+const { requireRunMemberInBody, requireStaff } = require('../middleware/access');
+
+// AI calls need a signed-in user, and access to the run when they name one.
+router.use(requireAuth);
+router.post('*', requireRunMemberInBody);
 
 // Research timeline: mark AI evaluation time as "waiting on the system" (not
 // idle) at the start and end of each evaluation request.
 router.use((req, res, next) => {
   const instanceId = Number(req.body?.instanceId);
   if (req.method === 'POST' && /^\/(evaluate|grade)/.test(req.path) && instanceId > 0) {
-    const userId = Number(req.user?.id || req.body?.answeredByUserId);
+    const userId = Number(req.user.id);
     recordActivity(instanceId, userId, 'ai_waits');
     res.on('finish', () => recordActivity(instanceId, userId, 'ai_waits'));
   }
@@ -75,6 +81,6 @@ router.post('/assist', assistInlineActivity);
 // Persisted, active-student-gated AI help inside a live activity instance.
 router.post('/activity-assist', assistActivityAi);
 
-router.post('/code/repair-markup', code.repairMarkup);
+router.post('/code/repair-markup', requireStaff, code.repairMarkup);
 
 module.exports = router;

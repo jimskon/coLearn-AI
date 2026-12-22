@@ -1187,6 +1187,8 @@ test('active-student returns null for completed activity instances and clears st
     activeStudentId: student.id,
   });
 
+  await addGroupMember({ instanceId, studentId: student.id });
+
   const response = await requestJson(student, `/api/activity-instances/${instanceId}/active-student`);
 
   assert.equal(response.status, 200);
@@ -1378,6 +1380,8 @@ test('students cannot fetch a hidden instance, but instructors still can', async
       WHERE id = ?`,
     [instanceId]
   );
+
+  await addGroupMember({ instanceId, studentId: student.id });
 
   const studentResponse = await requestJson(student, `/api/activity-instances/${instanceId}`);
   assert.equal(studentResponse.status, 403);
@@ -1638,6 +1642,7 @@ test('preview-doc redacts multiple-choice answers for students in tests', async 
   });
   await db.query(`UPDATE pogil_activities SET is_test = 1 WHERE id = ?`, [activityId]);
   const instanceId = await createInstance({ activityId, courseId });
+  await addGroupMember({ instanceId, studentId: student.id });
 
   const studentResponse = await requestJson(student, `/api/activity-instances/${instanceId}/preview-doc`);
   assert.equal(studentResponse.status, 200);
@@ -1678,6 +1683,7 @@ test('submit-test grades multiple-choice answers deterministically on the server
   });
   await db.query(`UPDATE pogil_activities SET is_test = 1 WHERE id = ?`, [activityId]);
   const instanceId = await createInstance({ activityId, courseId });
+  await addGroupMember({ instanceId, studentId: student.id });
 
   const response = await requestJson(student, `/api/activity-instances/${instanceId}/submit-test`, {
     method: 'POST',
@@ -1739,6 +1745,7 @@ test('submit-test awards per-choice multiple-choice points, including partial cr
   });
   await db.query(`UPDATE pogil_activities SET is_test = 1 WHERE id = ?`, [activityId]);
   const instanceId = await createInstance({ activityId, courseId });
+  await addGroupMember({ instanceId, studentId: student.id });
 
   const response = await requestJson(student, `/api/activity-instances/${instanceId}/submit-test`, {
     method: 'POST',

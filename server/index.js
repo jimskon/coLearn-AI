@@ -64,13 +64,6 @@ app.use((req, res, next) => {
   next();
 });
 
-app.use('/api/ai', (req, res, next) => {
-  console.log('*** HIT /api/ai ***', req.method, req.originalUrl, 'pid=', process.pid);
-  next();
-});
-
-app.use('/api/ai', aiRoutes);
-
 app.use(session({
   secret: process.env.SESSION_SECRET || 'supersecret',
   resave: false,
@@ -110,8 +103,12 @@ app.use(express.static(path.join(__dirname, '../public')));
 app.use(express.static(staticDir));
 
 // ✅ Register API routes
-// Trial Run (activity editor) needs the signed-in user, so it is mounted here,
-// after the session, unlike the other /api/ai routes above.
+// These need the signed-in user, so they must stay after the session above.
+app.use('/api/ai', (req, res, next) => {
+  console.log('*** HIT /api/ai ***', req.method, req.originalUrl, 'pid=', process.pid);
+  next();
+});
+app.use('/api/ai', aiRoutes);
 app.post('/api/ai/trial-answer', require('./ai/grading').trialAnswerHttp);
 app.post('/api/ai/trial-judge', require('./ai/grading').trialJudgeHttp);
 app.use('/api/auth', require('./auth/routes'));

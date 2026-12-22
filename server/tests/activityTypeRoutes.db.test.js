@@ -646,7 +646,7 @@ test('demo-instance rejects non-demo activities and unenrolled students', async 
   );
 
   assert.equal(forbidden.status, 403);
-  assert.deepEqual(forbidden.body, { error: 'Student is not enrolled in this course.' });
+  assert.deepEqual(forbidden.body, { error: 'You do not have access to this course.' });
 
   const allowed = await requestJson(
     enrolledStudent,

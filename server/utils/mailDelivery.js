@@ -1,5 +1,6 @@
 const crypto = require('node:crypto');
 const nodemailer = require('nodemailer');
+const { CODE_TTL_MINUTES } = require('../auth/codes');
 
 const DEFAULT_APP_NAME = 'coLearn-AI';
 const DEFAULT_TIMEOUT_MS = 10000;
@@ -47,7 +48,7 @@ async function sendDirectCodeEmail({ recipientEmail, purpose, code }) {
     from: process.env.EMAIL_USER,
     to: recipientEmail,
     subject: purpose === 'reset' ? 'coLearn-AI Password Reset Code' : 'Your coLearn-AI Verification Code',
-    text: purpose === 'reset' ? `Your reset code is: ${code}` : `Your confirmation code is: ${code}`,
+    text: `Your ${purpose === 'reset' ? 'reset' : 'confirmation'} code is: ${code}\n\nIt expires in ${CODE_TTL_MINUTES} minutes.`,
   });
 }
 

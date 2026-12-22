@@ -8,6 +8,15 @@ const { sendCodeEmail } = require('../utils/mailDelivery');
 const { ensureDemoModeSchema } = require('../utils/demoModeSchema');
 const { recordAuditEvent } = require('../utils/auditLogger');
 const { recordPresenceChange } = require('../utils/turnEvents');
+const {
+  CODE_TTL_MINUTES,
+  EMAIL_REQUEST_LIMITS,
+  IP_REQUEST_LIMITS,
+  GUESS_LIMITS,
+  generateCode,
+  createLimiter,
+  createResetCodes,
+} = require('./codes');
 // Matches PRESENCE_WINDOW_SEC in activity_instances/controller.js.
 const LOGOUT_PRESENCE_WINDOW_SEC = 120;
 
@@ -26,9 +35,47 @@ console.log('[auth] DEV_PASSWORDLESS_LOGIN =', DEV_PASSWORDLESS_LOGIN, 'raw =', 
 const DEMO_ACTIVE_WINDOW_MINUTES = 2;
 const DEMO_GROUP_MAX_SIZE = 2;
 
+const MAX_EMAIL_LENGTH = 255; // users.email and pending_users.email
 
-function generateCode() {
-  return Math.floor(100000 + Math.random() * 900000).toString();
+const resetCodes = createResetCodes();
+const emailRequests = createLimiter(EMAIL_REQUEST_LIMITS);
+const ipRequests = createLimiter(IP_REQUEST_LIMITS);
+const registrationGuesses = createLimiter(GUESS_LIMITS);
+
+// These values must be text: older mysql2 versions (package.json allows them)
+// expand an object in a query parameter into SQL.
+function allText(...values) {
+  return values.every((value) => typeof value === 'string');
+}
+
+// Milliseconds to wait before another code may be requested, 0 if allowed.
+// Counted for any address, registered or not, so it says nothing about which.
+function codeRequestWait(req, purpose, email) {
+  const ip = String(req.ip || '');
+  // Without a visitor address from nginx everyone looks like this machine.
+  const isLocal = !ip || ip === '::1' || /^(::ffff:)?127\./.test(ip);
+  const ipWait = isLocal ? 0 : ipRequests.hit(ip);
+  return ipWait || emailRequests.hit(`${purpose}:${email.trim().toLowerCase()}`);
+}
+
+function rejectTooManyCodes(res, waitMs) {
+  const minutes = Math.ceil(waitMs / 60000);
+  const wait = minutes > 90
+    ? `${Math.ceil(minutes / 60)} hours`
+    : `${minutes} minute${minutes === 1 ? '' : 's'}`;
+  res.setHeader('Retry-After', String(Math.ceil(waitMs / 1000)));
+  return res.status(429).json({ error: `Too many codes requested. Try again in ${wait}.` });
+}
+
+// Sent after the reply, which must not depend on (or wait for) the mail: that
+// would show whether the address is registered. Failures are only logged.
+function sendCodeInBackground({ recipientEmail, purpose, code }) {
+  sendCodeEmail({
+    recipientEmail,
+    purpose,
+    code,
+    requestId: `${purpose}-${Date.now()}`,
+  }).catch((err) => console.error(`[auth] Could not send ${purpose} code:`, err));
 }
 
 async function createUserDirect({ name, email, password }) {
@@ -199,16 +246,18 @@ router.post('/register', async (req, res) => {
   if (!name || !email || !password) {
     return res.status(400).json({ error: 'Missing name/email/password' });
   }
+  if (!allText(name, email, password) || email.length > MAX_EMAIL_LENGTH) {
+    return res.status(400).json({ error: 'Invalid name/email/password' });
+  }
+
+  if (!DEV_AUTO_VERIFY) {
+    const waitMs = codeRequestWait(req, 'register', email);
+    if (waitMs) return rejectTooManyCodes(res, waitMs);
+  }
 
   try {
     const conn = await pool.getConnection();
     try {
-      // Reject if already in real users
-      const [existing] = await conn.query('SELECT id FROM users WHERE email = ?', [email]);
-      if (existing.length > 0) {
-        return res.status(409).json({ error: 'Email already registered' });
-      }
-
       if (DEV_AUTO_VERIFY) {
         // Dev bypass: insert directly
         const { duplicate, user } = await createUserDirect({ name, email, password });
@@ -226,7 +275,13 @@ router.post('/register', async (req, res) => {
       }
 
       // ---- Normal path (pending + email) ----
+      // The same reply whether or not the address has an account (hashing
+      // first, so it takes as long); only a new address gets a code.
       const hashedPassword = await bcrypt.hash(password, 10);
+      const reply = { message: 'If that email is not registered yet, a confirmation code has been sent to it.' };
+      const [existing] = await conn.query('SELECT id FROM users WHERE email = ?', [email]);
+      if (existing.length > 0) return res.status(200).json(reply);
+
       const code = generateCode();
 
       // Remove old pending entry if exists
@@ -238,14 +293,9 @@ router.post('/register', async (req, res) => {
         [name, email, hashedPassword, code]
       );
 
-      await sendCodeEmail({
-        recipientEmail: email,
-        purpose: 'register',
-        code,
-        requestId: `register-${Date.now()}`,
-      });
-
-      return res.status(200).json({ message: 'Confirmation code sent to your email.' });
+      res.status(200).json(reply);
+      sendCodeInBackground({ recipientEmail: email, purpose: 'register', code });
+      return undefined;
     } finally {
       conn.release();
     }
@@ -260,20 +310,24 @@ router.post('/register', async (req, res) => {
 router.post('/verify', async (req, res) => {
   const { email, code } = req.body || {};
   if (!email || !code) return res.status(400).json({ error: 'Missing email/code' });
+  if (!allText(email, code)) return res.status(400).json({ error: 'Invalid email/code' });
 
   try {
     const conn = await pool.getConnection();
     try {
       const [rows] = await conn.query(
-        'SELECT * FROM pending_users WHERE email = ? AND code = ?',
-        [email, code]
+        `SELECT * FROM pending_users
+          WHERE email = ? AND created_at > NOW() - INTERVAL ? MINUTE`,
+        [email, CODE_TTL_MINUTES]
       );
+      const pending = rows[0];
 
-      if (rows.length === 0) {
-        return res.status(400).json({ error: 'Invalid code or email.' });
+      // Every try counts, before the code is looked at. The row id is new for
+      // each code, so asking for a new code gives new tries.
+      if (!pending || registrationGuesses.hit(pending.id) || pending.code !== code.trim()) {
+        return res.status(400).json({ error: 'Invalid or expired code.' });
       }
 
-      const pending = rows[0];
       const [result] = await conn.query(
         'INSERT INTO users (name, email, password_hash) VALUES (?, ?, ?)',
         [pending.name, pending.email, pending.password_hash]
@@ -520,37 +574,35 @@ router.post('/demo/instructor', async (req, res) => {
 });
 
 
-// ===================== PASSWORD RESET (unchanged) =====================
-const passwordResetCodes = new Map(); // key = email, value = code
-
+// ===================== PASSWORD RESET =====================
+// The same reply whether or not the address has an account.
 router.post('/request-reset', async (req, res) => {
   const { email } = req.body || {};
   if (!email) return res.status(400).json({ error: 'Missing email' });
+  if (!allText(email) || email.length > MAX_EMAIL_LENGTH) {
+    return res.status(400).json({ error: 'Invalid email' });
+  }
 
-  const code = generateCode();
+  const waitMs = codeRequestWait(req, 'reset', email);
+  if (waitMs) return rejectTooManyCodes(res, waitMs);
 
   try {
-    const conn = await pool.getConnection();
-    try {
-      const [rows] = await conn.query('SELECT id FROM users WHERE email = ?', [email]);
-      if (rows.length === 0) return res.status(400).json({ error: 'No user found with that email.' });
+    const [[user]] = await pool.query('SELECT id, email FROM users WHERE email = ?', [email]);
 
-      passwordResetCodes.set(email, code);
+    res.status(200).json({ message: 'If that email has an account, a reset code has been sent to it.' });
 
-      await sendCodeEmail({
-        recipientEmail: email,
+    // The database matches addresses loosely (case, accents). So count per
+    // account too, and mail the address on the account, not the one typed.
+    if (user && !emailRequests.hit(`reset-user:${user.id}`)) {
+      sendCodeInBackground({
+        recipientEmail: user.email,
         purpose: 'reset',
-        code,
-        requestId: `reset-${Date.now()}`,
+        code: resetCodes.issue(user.id),
       });
-
-      return res.status(200).json({ message: 'Reset code sent to email.' });
-    } finally {
-      conn.release();
     }
   } catch (err) {
-    console.error('Error sending reset code:', err);
-    return res.status(500).json({ error: 'Failed to send reset code' });
+    console.error('Error requesting reset code:', err);
+    if (!res.headersSent) return res.status(500).json({ error: 'Failed to send reset code' });
   }
 });
 
@@ -559,21 +611,18 @@ router.post('/reset-password', async (req, res) => {
   if (!email || !code || !newPassword) {
     return res.status(400).json({ error: 'Missing email/code/newPassword' });
   }
-
-  const expectedCode = passwordResetCodes.get(email);
-  if (!expectedCode || code !== expectedCode) {
-    return res.status(400).json({ error: 'Invalid or expired code.' });
+  if (!allText(email, code, newPassword)) {
+    return res.status(400).json({ error: 'Invalid email/code/newPassword' });
   }
 
   try {
-    const hashedPassword = await bcrypt.hash(newPassword, 10);
-    const conn = await pool.getConnection();
-    try {
-      await conn.query('UPDATE users SET password_hash = ? WHERE email = ?', [hashedPassword, email]);
-    } finally {
-      conn.release();
+    const [[user]] = await pool.query('SELECT id FROM users WHERE email = ?', [email]);
+    if (!user || !resetCodes.redeem(user.id, code.trim())) {
+      return res.status(400).json({ error: 'Invalid or expired code.' });
     }
-    passwordResetCodes.delete(email);
+
+    const hashedPassword = await bcrypt.hash(newPassword, 10);
+    await pool.query('UPDATE users SET password_hash = ? WHERE id = ?', [hashedPassword, user.id]);
     return res.status(200).json({ message: 'Password reset successful.' });
   } catch (err) {
     console.error('Reset error:', err);

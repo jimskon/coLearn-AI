@@ -5,11 +5,11 @@ import { Form, Button, Container, Alert, Card } from 'react-bootstrap';
 export default function ForgotPasswordPage() {
   const [email, setEmail] = useState('');
   const [error, setError] = useState('');
-  const [message, setMessage] = useState('');
   const navigate = useNavigate();
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    setError('');
     try {
       const res = await fetch(`${import.meta.env.VITE_API_BASE_URL}/api/auth/request-reset`, {
         method: 'POST',
@@ -20,10 +20,9 @@ export default function ForgotPasswordPage() {
 
       const data = await res.json();
       if (res.ok) {
-        setMessage('A reset code has been sent to your email.');
-        setTimeout(() => {
-          navigate('/reset-password', { state: { email } });
-        }, 1500);
+        // The server does not say whether the address has an account; the
+        // next page explains what to do if no code arrives.
+        navigate('/reset-password', { state: { email, codeRequested: true } });
       } else {
         setError(data.error || 'Request failed');
       }
@@ -38,7 +37,6 @@ export default function ForgotPasswordPage() {
         <Card.Body>
           <h2 className="mb-4 text-center">Forgot Password</h2>
           {error && <Alert variant="danger">{error}</Alert>}
-          {message && <Alert variant="success">{message}</Alert>}
           <Form onSubmit={handleSubmit}>
             <Form.Group className="mb-3">
               <Form.Label>Email</Form.Label>

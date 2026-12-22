@@ -75,6 +75,21 @@ WWW_DOMAIN=10.192.145.179
 CLIENT_ORIGIN=http://10.192.145.179
 ```
 
+### Sign-in settings on each server
+
+Check these in `server/.env` **before** updating a server, then restart it:
+
+| Setting | Why |
+|---|---|
+| `SESSION_SECRET`: a long random value, for example from `openssl rand -hex 32`, different on each server | Signs the login cookies. With `NODE_ENV=production` the server does not start when it is missing, empty or still an example value. Without `NODE_ENV=production` it uses a random value for that run and logs a warning. |
+| `NODE_ENV=production` | The install scripts set it. Add it by hand to a server that was set up another way. |
+
+In nginx, the `/api/` block must contain `proxy_set_header X-Forwarded-Proto $scheme;` and `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;` (the install scripts and `sample-nginx.conf` have them). The first makes the login cookie Secure on an https site; without it login still works, but the cookie is not marked Secure. The second lets the limits below tell visitors apart. nginx must run on the same machine as the server.
+
+To check after an update: log in over https and look at the `connect.sid` cookie in the browser's developer tools; it should be marked Secure. On an http-only server, and in local development, it is not.
+
+Registration and password reset codes last 15 minutes and allow five guesses. An email address can ask for 3 codes in 15 minutes and 10 in a day; a network address for 200 in an hour. Neither page says whether an email address has an account. If a code cannot be mailed, only the server log shows it (`Could not send`).
+
 ---
 
 ## Research Statistics and Observation View

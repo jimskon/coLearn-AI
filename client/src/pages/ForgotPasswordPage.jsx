@@ -13,6 +13,7 @@ export default function ForgotPasswordPage() {
     try {
       const res = await fetch(`${import.meta.env.VITE_API_BASE_URL}/api/auth/request-reset`, {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email }),
       });

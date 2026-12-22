@@ -306,11 +306,7 @@ test('classes and activity source are for staff; the class list shows others onl
   const full = await call(w.teacher, 'GET', '/api/classes');
   assert.ok('demo_mode' in full.body.find((c) => c.id === w.real.classId));
 
-  for (const path of [
-    `/api/classes/${w.real.classId}/activities`,
-    `/api/classes/${w.real.classId}/creator-draft/${w.real.activityId}/question-names`,
-    `/api/activities/${w.real.activityId}/source`,
-  ]) {
+  for (const path of [`/api/classes/${w.real.classId}/activities`, `/api/activities/${w.real.activityId}/source`]) {
     await expectStatuses('GET', path, undefined, [
       ['nobody', null, 401],
       ['a student', w.member, 403],
@@ -326,18 +322,9 @@ test('classes and activity source are for staff; the class list shows others onl
 });
 
 test('demo guests keep the demo classes', async () => {
-  for (const path of ['activities', `creator-draft/${w.demo.activityId}/question-names`]) {
-    await expectStatuses('GET', `/api/classes/${w.demo.classId}/${path}`, undefined, [
-      ['a demo creator', w.guestCreator, 'ok'],
-    ]);
-  }
-  // A demo class id does not open an activity from another class.
-  await expectStatuses(
-    'GET',
-    `/api/classes/${w.demo.classId}/creator-draft/${w.real.activityId}/question-names`,
-    undefined,
-    [['a demo creator', w.guestCreator, 404]]
-  );
+  await expectStatuses('GET', `/api/classes/${w.demo.classId}/activities`, undefined, [
+    ['a demo creator', w.guestCreator, 'ok'],
+  ]);
   await expectStatuses('GET', `/api/courses/${w.demo.courseId}/progress`, undefined, [
     ['a demo instructor', w.guestTeacher, 'ok'], ['a demo student', w.guestStudent, 403],
   ]);

@@ -73,6 +73,10 @@ test.after(async () => {
 function createTestServer() {
   const app = express();
   app.use(express.json());
+  app.use((req, _res, next) => {
+    req.user = { id: 1, role: 'root', email: 'root@example.com' };
+    next();
+  });
   app.use('/api/ai', aiRoutes);
 
   const server = http.createServer(app);

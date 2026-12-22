@@ -30,6 +30,10 @@ test.after(async () => {
 function createTestServer() {
   const app = express();
   app.use(express.json());
+  app.use((req, _res, next) => {
+    req.user = { id: 1, role: 'root', email: 'root@example.com' };
+    next();
+  });
   app.use('/api/responses', responsesRoutes);
   const server = http.createServer(app);
   server.keepAliveTimeout = 1;

@@ -51,7 +51,7 @@ export default function ViewTestsPage() {
   const fetchTests = async () => {
     try {
       const res = await fetch(
-        `${API_BASE_URL}/api/activity-instances/by-activity/${courseId}/${activityId}`
+        `${API_BASE_URL}/api/activity-instances/by-activity/${courseId}/${activityId}`, { credentials: 'include' }
       );
       const data = await res.json();
       console.log('RAW group[0]:', data.groups?.[0]);

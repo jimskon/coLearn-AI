@@ -19,7 +19,7 @@ export default function DashboardPage() {
 
     const fetchEnrollments = async () => {
       try {
-        const res = await fetch(`${API_BASE_URL}/api/courses/user/${user.id}/enrollments`);
+        const res = await fetch(`${API_BASE_URL}/api/courses/user/${user.id}/enrollments`, { credentials: 'include' });
         const data = await res.json();
         setEnrolledCourses(data);
       } catch (err) {
@@ -38,6 +38,7 @@ export default function DashboardPage() {
     setSuccess('');
     try {
       const res = await fetch(`${API_BASE_URL}/api/courses/enroll-by-code`, {
+        credentials: 'include',
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ userId: user.id, code: courseCode })

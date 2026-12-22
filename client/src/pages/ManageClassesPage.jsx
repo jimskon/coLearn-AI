@@ -32,7 +32,7 @@ export default function ManageClassesPage() {
     if (!user || (user.role !== 'root' && user.role !== 'creator')) {
       navigate('/dashboard');
     } else {
-      fetch(`${API_BASE_URL}/api/classes`)
+      fetch(`${API_BASE_URL}/api/classes`, { credentials: 'include' })
         .then(res => res.json())
         .then(data => setClasses(data));
     }
@@ -81,7 +81,7 @@ export default function ManageClassesPage() {
   const [confirmDelete, setConfirmDelete] = useState(null);
 
   const handleDelete = async (id) => {
-    await fetch(`${API_BASE_URL}/api/classes/${id}`, { method: 'DELETE' });
+    await fetch(`${API_BASE_URL}/api/classes/${id}`, { credentials: 'include', method: 'DELETE' });
     setClasses(classes.filter(c => c.id !== id));
   };
 
@@ -118,6 +118,7 @@ export default function ManageClassesPage() {
           ? `${API_BASE_URL}/api/classes/${classForm.id}`
           : `${API_BASE_URL}/api/classes`,
         {
+          credentials: 'include',
           method: isEditing ? 'PUT' : 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(

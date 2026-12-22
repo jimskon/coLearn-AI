@@ -94,16 +94,16 @@ export default function ManageCourseStudentsPage() {
     const [bulkResults, setBulkResults] = useState(null);
 
     useEffect(() => {
-        fetch(`${API_BASE_URL}/api/courses/${courseId}/info`)
+        fetch(`${API_BASE_URL}/api/courses/${courseId}/info`, { credentials: 'include' })
             .then((res) => res.json())
             .then(setCourseInfo)
             .catch((err) => console.error("Failed to load course info", err));
     }, [courseId]);
 
     const loadStudents = () =>
-        fetch(`${API_BASE_URL}/api/courses/${courseId}/students`)
+        fetch(`${API_BASE_URL}/api/courses/${courseId}/students`, { credentials: 'include' })
             .then((res) => res.json())
-            .then(setStudents)
+            .then((data) => setStudents(Array.isArray(data) ? data : []))
             .catch(err => console.error("Failed to load students:", err));
 
     useEffect(() => { loadStudents(); }, [courseId]);
@@ -111,6 +111,7 @@ export default function ManageCourseStudentsPage() {
     const handleRemove = async (studentId) => {
         if (!window.confirm("Remove this user from the instance?")) return;
         await fetch(`${API_BASE_URL}/api/courses/${courseId}/unenroll/${studentId}`, {
+            credentials: 'include',
             method: "DELETE",
         });
         setStudents(students.filter(s => s.id !== studentId));
@@ -121,6 +122,7 @@ export default function ManageCourseStudentsPage() {
         setMessage(null);
         try {
             const res = await fetch(`${API_BASE_URL}/api/courses/${courseId}/students`, {
+                credentials: 'include',
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ students: list }),

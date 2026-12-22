@@ -21,7 +21,7 @@ export default function ManageCourseProgressPage() {
   const navigate = useNavigate();
 
   useEffect(() => {
-    fetch(`${API_BASE_URL}/api/courses/${courseId}/progress`)
+    fetch(`${API_BASE_URL}/api/courses/${courseId}/progress`, { credentials: 'include' })
       .then(res => res.json())
       .then(async data => {
         setStudents(await studentsOnlySorted(courseId, data.students || []));

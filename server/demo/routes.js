@@ -1,5 +1,6 @@
 const express = require('express');
 const db = require('../db');
+const { isDemoGuest } = require('../middleware/access');
 const { ensureDemoInfoRequestSchema } = require('../utils/demoInfoRequestSchema');
 
 const router = express.Router();
@@ -43,7 +44,8 @@ function isValidEmail(email) {
 }
 
 function requireDemoAdmin(req, res) {
-  if (!req.user || !ADMIN_ROLES.has(req.user.role)) {
+  // Demo guests are not admins, whatever their role.
+  if (!req.user || !ADMIN_ROLES.has(req.user.role) || isDemoGuest(req.user)) {
     res.status(403).json({ error: 'Admin access required' });
     return false;
   }

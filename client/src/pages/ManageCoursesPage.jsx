@@ -37,7 +37,7 @@ export default function ManageCoursesPage() {
   }, [user]);
 
   useEffect(() => {
-    fetch(`${API_BASE_URL}/api/classes`)
+    fetch(`${API_BASE_URL}/api/classes`, { credentials: 'include' })
       .then((res) => res.json())
       .then((rows) => setClassList(rows))
       .catch((err) => console.error("Failed to fetch classes:", err));
@@ -46,8 +46,8 @@ export default function ManageCoursesPage() {
   const fetchCourses = async () => {
     try {
       const [createdRes, enrolledRes] = await Promise.all([
-        fetch(`${API_BASE_URL}/api/courses`),
-        fetch(`${API_BASE_URL}/api/courses/user/${user.id}/enrollments`)
+        fetch(`${API_BASE_URL}/api/courses`, { credentials: 'include' }),
+        fetch(`${API_BASE_URL}/api/courses/user/${user.id}/enrollments`, { credentials: 'include' })
       ]);
 
       if (!createdRes.ok || !enrolledRes.ok) throw new Error("Failed to fetch");
@@ -95,6 +95,7 @@ export default function ManageCoursesPage() {
     );
     const body = { ...newCourse, instructor_id: user.id };
     const res = await fetch(`${API_BASE_URL}/api/courses`, {
+      credentials: 'include',
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
@@ -166,7 +167,7 @@ export default function ManageCoursesPage() {
   const [confirmDelete, setConfirmDelete] = useState(null);
 
   const handleDelete = async (id) => {
-    await fetch(`${API_BASE_URL}/api/courses/${id}`, { method: "DELETE" });
+    await fetch(`${API_BASE_URL}/api/courses/${id}`, { credentials: 'include', method: "DELETE" });
     fetchCourses();
   };
 

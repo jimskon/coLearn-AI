@@ -613,6 +613,7 @@ export default function ManageActivitiesPage() {
 
   const handleDelete = async (activityId) => {
     const res = await fetch(`${API_BASE_URL}/api/classes/${classId}/activities/${activityId}`, {
+      credentials: 'include',
       method: 'DELETE',
     });
 
@@ -632,6 +633,7 @@ export default function ManageActivitiesPage() {
     };
 
     const res = await fetch(`${API_BASE_URL}/api/classes/${classId}/activities/${activity.name}`, {
+      credentials: 'include',
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),

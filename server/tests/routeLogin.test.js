@@ -86,5 +86,5 @@ test('routes refuse callers who are not signed in', async () => {
 });
 
 test('the AI routes are mounted after the session, which supplies the signed-in user', () => {
-  assert.ok(indexSource.indexOf('app.use(session(') < indexSource.indexOf("app.use('/api/ai'"));
+  assert.ok(indexSource.indexOf('app.use(sessionMiddleware)') < indexSource.indexOf("app.use('/api/ai'"));
 });

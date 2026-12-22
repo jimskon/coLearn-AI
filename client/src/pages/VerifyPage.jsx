@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useNavigate, useLocation } from 'react-router-dom';
+import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { Form, Button, Container, Alert, Card } from 'react-bootstrap';
 
 export default function VerifyPage() {
@@ -11,6 +11,7 @@ export default function VerifyPage() {
 
   const handleVerify = async (e) => {
     e.preventDefault();
+    setError('');
 
     try {
       const res = await fetch(`${import.meta.env.VITE_API_BASE_URL}/api/auth/verify`, {
@@ -50,6 +51,10 @@ export default function VerifyPage() {
             </Form.Group>
             <Button type="submit" className="w-100">Verify</Button>
           </Form>
+          <p className="mt-3 mb-0 text-center">
+            No code, or it stopped working? Check your spam folder, or{' '}
+            <Link to="/register">register again</Link> for a new code.
+          </p>
         </Card.Body>
       </Card>
     </Container>

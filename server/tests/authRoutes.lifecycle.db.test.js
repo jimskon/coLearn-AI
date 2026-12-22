@@ -12,6 +12,8 @@ const session = require('express-session');
 
 const db = require('../db');
 
+const RESET_REPLY = 'If that email has an account, a reset code has been sent to it.';
+
 function uniqueEmail(prefix) {
   return `${prefix}-${Date.now()}-${Math.random().toString(16).slice(2)}@example.com`;
 }
@@ -154,6 +156,7 @@ function loadAuthRoutes({ sentMail, relayFetch, mailDeliveryMode = 'direct' } = 
 function createTestServer({ sentMail, relayFetch, mailDeliveryMode } = {}) {
   const { authRoutes, restore } = loadAuthRoutes({ sentMail, relayFetch, mailDeliveryMode });
   const app = express();
+  app.set('trust proxy', 'loopback'); // as in index.js
   app.use(express.json());
   app.use(session({
     secret: 'test-secret',
@@ -305,7 +308,7 @@ test('verify rejects an incorrect code without creating a user', async () => {
   });
 
   assert.equal(response.status, 400);
-  assert.deepEqual(response.body, { error: 'Invalid code or email.' });
+  assert.deepEqual(response.body, { error: 'Invalid or expired code.' });
 
   const [users] = await db.query('SELECT id FROM users WHERE email = ?', [email]);
   assert.equal(users.length, 0);
@@ -363,7 +366,7 @@ test('request-reset uses the remote relay when MAIL_DELIVERY_MODE=remote', async
   });
 
   assert.equal(response.status, 200);
-  assert.deepEqual(response.body, { message: 'Reset code sent to email.' });
+  assert.deepEqual(response.body, { message: RESET_REPLY });
   assert.equal(relayCalls.length, 1);
   assert.equal(relayCalls[0].url, 'https://colearn-ai.com/mail-relay/v1/send-code');
   assert.equal(relayCalls[0].body.recipientEmail, user.email);
@@ -385,7 +388,7 @@ test('request-reset emits a reset code for an existing user', async () => {
   });
 
   assert.equal(response.status, 200);
-  assert.deepEqual(response.body, { message: 'Reset code sent to email.' });
+  assert.deepEqual(response.body, { message: RESET_REPLY });
 
   assert.equal(sent.length, 1);
   assert.equal(sent[0].to, user.email);
@@ -499,4 +502,196 @@ test('reset-password rejects an invalid code and leaves the old password working
   } finally {
     await server.close();
   }
+});
+
+// Moves the clock the codes and limits use. The database clock is not affected.
+function advanceClock(t, minutes) {
+  const later = Date.now() + minutes * 60 * 1000;
+  t.mock.method(Date, 'now', () => later);
+}
+
+// A server that collects the mails it would have sent.
+async function startMailServer(t) {
+  const sent = [];
+  const server = await createTestServer({ sentMail: async (mail) => { sent.push(mail); } });
+  t.after(() => server.close());
+  return {
+    sent,
+    lastCode: () => extractLastSixDigitCode(sent.at(-1)?.text),
+    post: (path, body, headers) => requestJsonWithServer(server.baseUrl, `/api/auth/${path}`, { body, headers }),
+  };
+}
+
+function wrongCode(code) {
+  return code === '111111' ? '222222' : '111111';
+}
+
+test('request-reset gives the same reply for registered and unknown emails', async (t) => {
+  await ensureSchema();
+  const { post, sent } = await startMailServer(t);
+  const user = await createVerifiedUser({ email: uniqueEmail('same-reply') });
+  const unknown = uniqueEmail('nobody');
+
+  // The fourth request in a row runs into the limit: that must match as well.
+  for (const expectedStatus of [200, 200, 200, 429]) {
+    const known = await post('request-reset', { email: user.email });
+    const other = await post('request-reset', { email: unknown });
+    assert.equal(known.status, expectedStatus);
+    assert.equal(other.status, expectedStatus);
+    assert.deepEqual(other.body, known.body);
+  }
+  assert.deepEqual(sent.map((mail) => mail.to), [user.email, user.email, user.email]);
+
+  const knownReset = await post('reset-password', { email: user.email, code: '000000', newPassword: 'x' });
+  const otherReset = await post('reset-password', { email: unknown, code: '000000', newPassword: 'x' });
+  assert.equal(knownReset.status, 400);
+  assert.equal(otherReset.status, 400);
+  assert.deepEqual(otherReset.body, knownReset.body);
+});
+
+test('request-reset gives the same reply when the mail cannot be sent', async (t) => {
+  await ensureSchema();
+  const user = await createVerifiedUser({ email: uniqueEmail('mail-down') });
+  t.mock.method(console, 'error', () => {});
+
+  const response = await requestJson('/api/auth/request-reset', {
+    body: { email: user.email },
+    sentMail: async () => { throw new Error('mail server down'); },
+  });
+  assert.equal(response.status, 200);
+  assert.deepEqual(response.body, { message: RESET_REPLY });
+});
+
+test('a reset code expires after 15 minutes', async (t) => {
+  await ensureSchema();
+  const { post, lastCode } = await startMailServer(t);
+  const user = await createVerifiedUser({ email: uniqueEmail('reset-expiry') });
+
+  await post('request-reset', { email: user.email });
+  advanceClock(t, 16);
+  const late = await post('reset-password', { email: user.email, code: lastCode(), newPassword: 'NewPassword456' });
+  assert.equal(late.status, 400);
+  assert.deepEqual(late.body, { error: 'Invalid or expired code.' });
+  t.mock.restoreAll();
+
+  const login = await post('login', { email: user.email, password: user.password });
+  assert.equal(login.status, 200);
+});
+
+test('a reset code still works just before it expires', async (t) => {
+  await ensureSchema();
+  const { post, lastCode } = await startMailServer(t);
+  const user = await createVerifiedUser({ email: uniqueEmail('reset-in-time') });
+
+  await post('request-reset', { email: user.email });
+  advanceClock(t, 14);
+  const reset = await post('reset-password', { email: user.email, code: lastCode(), newPassword: 'NewPassword456' });
+  assert.equal(reset.status, 200);
+});
+
+test('five wrong guesses use up a reset code, and a new code works again', async (t) => {
+  await ensureSchema();
+  const { post, lastCode } = await startMailServer(t);
+  const user = await createVerifiedUser({ email: uniqueEmail('reset-guesses') });
+  const guess = (code) => post('reset-password', { email: user.email, code, newPassword: 'NewPassword456' });
+
+  await post('request-reset', { email: user.email });
+  const code = lastCode();
+  for (let i = 0; i < 5; i += 1) assert.equal((await guess(wrongCode(code))).status, 400);
+  const tooLate = await guess(code);
+  assert.equal(tooLate.status, 400);
+  assert.deepEqual(tooLate.body, { error: 'Invalid or expired code.' });
+
+  await post('request-reset', { email: user.email });
+  assert.equal((await guess(lastCode())).status, 200);
+});
+
+test('reset codes go to the address on the account and count per account', async (t) => {
+  await ensureSchema();
+  const { post, sent } = await startMailServer(t);
+  const user = await createVerifiedUser({ email: uniqueEmail('spelling') });
+  // The database treats these as the same address.
+  const spellings = [user.email, user.email.toUpperCase(), user.email.replace('spelling', 'spélling'), user.email.replace('spelling', 'spellíng')];
+  const [matches] = await db.query('SELECT id FROM users WHERE email = ?', [spellings[2]]);
+
+  for (const email of spellings) assert.equal((await post('request-reset', { email })).status, 200);
+  assert.ok(sent.every((mail) => mail.to === user.email));
+  assert.equal(sent.length, matches.length ? 3 : 2);
+});
+
+test('code requests are limited per network address, generously', async (t) => {
+  await ensureSchema();
+  const { post } = await startMailServer(t);
+  const from = (ip) => post('request-reset', { email: uniqueEmail('ip') }, { 'X-Forwarded-For': ip });
+
+  for (let i = 0; i < 200; i += 1) assert.equal((await from('192.0.2.1')).status, 200);
+  assert.equal((await from('192.0.2.1')).status, 429);
+  assert.equal((await from('192.0.2.2')).status, 200);
+});
+
+test('codes and emails must be text, so they cannot change the query', async (t) => {
+  await ensureSchema();
+  const { post } = await startMailServer(t);
+  const email = uniqueEmail('object-code');
+  await createPendingUser({ name: 'Object Code', email, passwordHash: 'x', code: '123456' });
+
+  assert.equal((await post('verify', { email, code: { code: 1 } })).status, 400);
+  assert.equal((await post('verify', { email: { email: 1 }, code: '123456' })).status, 400);
+  assert.equal((await post('request-reset', { email: { email: 1 } })).status, 400);
+  assert.equal((await post('reset-password', { email: { email: 1 }, code: '123456', newPassword: 'x' })).status, 400);
+  assert.equal((await post('register', { name: 'x', email: { email: 1 }, password: 'x' })).status, 400);
+
+  const [users] = await db.query('SELECT id FROM users WHERE email = ?', [email]);
+  assert.equal(users.length, 0);
+});
+
+test('a registration code expires after 15 minutes', async (t) => {
+  await ensureSchema();
+  const { post, lastCode } = await startMailServer(t);
+  const email = uniqueEmail('register-expiry');
+  created.pendingEmails.add(email);
+  created.userEmails.add(email);
+
+  assert.equal((await post('register', { name: 'Late', email, password: 'Password123' })).status, 200);
+  const setAge = (minutes) => db.query(
+    'UPDATE pending_users SET created_at = NOW() - INTERVAL ? MINUTE WHERE email = ?', [minutes, email]);
+
+  await setAge(16);
+  const late = await post('verify', { email, code: lastCode() });
+  assert.equal(late.status, 400);
+  assert.deepEqual(late.body, { error: 'Invalid or expired code.' });
+
+  await setAge(14);
+  assert.equal((await post('verify', { email, code: lastCode() })).status, 201);
+});
+
+test('five wrong guesses use up a registration code, and a new code works again', async (t) => {
+  await ensureSchema();
+  const { post, lastCode } = await startMailServer(t);
+  const email = uniqueEmail('register-guesses');
+  created.pendingEmails.add(email);
+  created.userEmails.add(email);
+  const register = () => post('register', { name: 'Guess', email, password: 'Password123' });
+
+  await register();
+  const code = lastCode();
+  for (let i = 0; i < 5; i += 1) assert.equal((await post('verify', { email, code: wrongCode(code) })).status, 400);
+  assert.equal((await post('verify', { email, code })).status, 400);
+
+  await register();
+  assert.equal((await post('verify', { email, code: lastCode() })).status, 201);
+});
+
+test('registration codes are limited per email', async (t) => {
+  await ensureSchema();
+  const { post, sent } = await startMailServer(t);
+  const email = uniqueEmail('register-limit');
+  created.pendingEmails.add(email);
+  const register = () => post('register', { name: 'Again', email, password: 'Password123' });
+
+  for (let i = 0; i < 3; i += 1) assert.equal((await register()).status, 200);
+  const blocked = await register();
+  assert.equal(blocked.status, 429);
+  assert.match(blocked.body.error, /^Too many codes requested\. Try again in 15 minutes\.$/);
+  assert.equal(sent.length, 3);
 });

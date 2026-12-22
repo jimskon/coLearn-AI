@@ -3,6 +3,8 @@ require('dotenv').config({
   path: path.join(__dirname, '.env'),
   override: process.env.DOTENV_OVERRIDE !== 'false'
 });
+// Before anything else starts: in production this stops the server if unset.
+const sessionSecret = require('./utils/sessionSecret').resolveSessionSecret();
 
 const express = require('express');
 const { recordActivity } = require('./research/activityRecorder');
@@ -17,6 +19,9 @@ const fs = require('fs');
 const session = require('express-session');
 
 const app = express();                 // ✅ app is created FIRST
+// nginx runs on this machine and passes on the visitor's address and whether
+// they used https (X-Forwarded-For, X-Forwarded-Proto). Believe only it.
+app.set('trust proxy', 'loopback');
 const PORT = process.env.PORT || 4000;
 // nginx reaches the API on localhost; set LISTEN_HOST=0.0.0.0 only if it must be reachable directly.
 const HOST = process.env.LISTEN_HOST || '127.0.0.1';
@@ -72,12 +77,12 @@ app.use('/api/ai', (req, res, next) => {
 app.use('/api/ai', aiRoutes);
 
 app.use(session({
-  secret: process.env.SESSION_SECRET || 'supersecret',
+  secret: sessionSecret,
   resave: false,
   saveUninitialized: false,
   cookie: {
     httpOnly: true,
-    secure: false, // Set to true in production if using HTTPS
+    secure: 'auto', // Secure over https (see trust proxy above), plain over local http
     maxAge: 1000 * 60 * 60 * 24, // 1 day
   }
 }));

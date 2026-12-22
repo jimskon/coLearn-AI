@@ -45,7 +45,7 @@ Before 2.3.0, `run-all.sh` ran all 001–027 on every call; they are written to 
 - each run's research reconstruction, as the research pages compute it;
 - the row count of every table.
 
-Take one before and one after an upgrade, then compare:
+`scripts/upgrade.sh` does all of this for you, and undoes the upgrade if past work changed; see [docs/upgrading.md](../docs/upgrading.md). By hand, take one before and one after, then compare:
 
 ```bash
 cd server

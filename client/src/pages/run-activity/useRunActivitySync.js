@@ -3,6 +3,9 @@ import { io } from 'socket.io-client';
 
 import { API_BASE_URL } from '../../config';
 
+// How often to try again after the server refused or ended the connection.
+const LIVE_RETRY_MS = 10000;
+
 export default function useRunActivitySync({
   enableLiveSync = true,
   instanceId,
@@ -21,17 +24,29 @@ export default function useRunActivitySync({
   setFollowupsShown,
   findQuestionBlockByQid,
   dirtyKeysRef,
+  onRejoined,
 }) {
   const [socket, setSocket] = useState(null);
+  // True once the server says this page's login is gone (it restarted, or the
+  // user logged out or switched accounts in another tab).
+  const [signedOut, setSignedOut] = useState(false);
+  const [isDemoGuest, setIsDemoGuest] = useState(false);
   const activeStudentIdRef = useRef(null);
+  const userId = user?.id ?? null;
+
+  const onRejoinedRef = useRef(onRejoined);
+  useEffect(() => {
+    onRejoinedRef.current = onRejoined;
+  });
 
   useEffect(() => {
     activeStudentIdRef.current = activeStudentId;
   }, [activeStudentId]);
 
   useEffect(() => {
-    if (!enableLiveSync) {
+    if (!enableLiveSync || !userId) {
       setSocket(null);
+      setSignedOut(false);
       return undefined;
     }
 
@@ -39,24 +54,80 @@ export default function useRunActivitySync({
     // the page's host for undefined, not ''.
     const s = io(API_BASE_URL || undefined, {
       transports: ['websocket'],
+      withCredentials: true,
     });
+
+    // socket.io reconnects by itself after network trouble, but not when the
+    // server refuses or ends the connection. Keep trying: each attempt sends
+    // the current login cookie, so logging in again in another tab is enough.
+    let retryTimer = null;
+    const cancelRetry = () => {
+      clearTimeout(retryTimer);
+      retryTimer = null;
+    };
+    const retryLater = () => {
+      cancelRetry();
+      retryTimer = setTimeout(retryNow, LIVE_RETRY_MS);
+    };
+    const retryNow = () => {
+      if (!retryTimer) return;
+      cancelRetry();
+      s.connect();
+    };
+
+    s.on('connect', cancelRetry);
+    s.on('connect_error', (err) => {
+      if (s.active) return;
+      if (err?.data?.code === 'signed-out') setSignedOut(true);
+      retryLater();
+    });
+    s.on('disconnect', (reason) => {
+      if (reason !== 'io server disconnect') return;
+      retryLater();
+      retryNow();
+    });
+    window.addEventListener('focus', retryNow);
 
     setSocket(s);
 
     return () => {
+      cancelRetry();
+      window.removeEventListener('focus', retryNow);
       s.disconnect();
     };
-  }, [enableLiveSync]);
+  }, [enableLiveSync, userId]);
 
   useEffect(() => {
     if (!socket || !instanceId) return;
 
-    socket.emit('instance:join', { instanceId });
+    let joinedBefore = false;
+    const join = () => {
+      socket.emit('instance:join', { instanceId }, (reply) => {
+        if (!reply?.ok) {
+          if (reply?.code !== 'superseded') console.warn('[RUN] Live updates refused:', reply?.code);
+          return;
+        }
+        // Someone else's login: leave the page as it was for its own user.
+        const sameUser = String(reply.userId) === String(userId);
+        setSignedOut(!sameUser);
+        if (!sameUser) return;
+        setIsDemoGuest(!!reply.demoGuest);
+        if (joinedBefore) onRejoinedRef.current?.();
+        joinedBefore = true;
+      });
+    };
+
+    // The server forgets who joined when a connection drops. socket.io queues
+    // what is sent while offline, so asking again right at the disconnect puts
+    // the join ahead of anything typed before the connection is back.
+    join();
+    socket.on('disconnect', join);
 
     return () => {
+      socket.off('disconnect', join);
       socket.emit('instance:leave', { instanceId });
     };
-  }, [socket, instanceId]);
+  }, [socket, instanceId, userId]);
 
   useEffect(() => {
     if (!socket) return;
@@ -292,5 +363,5 @@ export default function useRunActivitySync({
     setFollowupsShown,
   ]);
 
-  return socket;
+  return { socket, signedOut, isDemoGuest };
 }

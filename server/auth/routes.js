@@ -637,11 +637,13 @@ router.post('/logout', async (req, res) => {
     }
   }
 
+  const sessionId = req.sessionID;
   req.session.destroy(err => {
     if (err) {
       console.error('Logout error:', err);
       return res.status(500).json({ error: 'Logout failed' });
     }
+    global.endLiveSession?.(sessionId); // other tabs of the same login
     res.clearCookie('connect.sid');
     return res.json({ message: 'Logged out' });
   });

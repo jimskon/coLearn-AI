@@ -1,6 +1,6 @@
 // client/src/pages/RunActivityPage.jsx
 import React, { useCallback, useEffect, useState, useMemo, useRef } from 'react';
-import { useParams, useLocation } from 'react-router-dom';
+import { Link, useParams, useLocation } from 'react-router-dom';
 import { Container, Alert, Button, ButtonGroup, Spinner, Modal } from 'react-bootstrap';
 import Prism from 'prismjs';
 import 'prismjs/themes/prism.css';
@@ -1023,7 +1023,7 @@ export default function RunActivityPage({
     };
   }
 
-  const socket = useRunActivitySync({
+  const { socket, signedOut, isDemoGuest } = useRunActivitySync({
     enableLiveSync: canUseLiveSync,
     instanceId,
     user,
@@ -1041,6 +1041,11 @@ export default function RunActivityPage({
     setFollowupsShown,
     findQuestionBlockByQid,
     dirtyKeysRef,
+    // Catch up on what the group did while the connection was down. Not for
+    // someone who is typing here: a load could replace work not saved yet.
+    onRejoined: () => {
+      if (!isActive && !canSaveInstructorScores) loadActivityRef.current();
+    },
   });
 
   // An AI turn the active student just completed. The row is already persisted
@@ -3628,6 +3633,19 @@ export default function RunActivityPage({
               </Button>
             </ButtonGroup>
           </div>
+        )}
+        {signedOut && (
+          <Alert variant="danger" className="mt-3 sticky-top">
+            {isDemoGuest ? (
+              <>Your demo session has ended, so nothing here is being saved. Please start the demo again.</>
+            ) : (
+              <>
+                You are no longer signed in{user.name ? ` as ${user.name}` : ''}, so this page is not
+                updating and nothing is being saved. Keep it open,{' '}
+                <Link to="/login" target="_blank">log in again in a new tab</Link>, then come back here.
+              </>
+            )}
+          </Alert>
         )}
         {submitAlert && (
           <Alert

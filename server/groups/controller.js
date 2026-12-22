@@ -458,6 +458,7 @@ async function removeStudentFromGroup(req, res) {
     }
 
     await conn.commit();
+    global.endLiveAccess?.(activityInstanceId, studentId);
     return res.json({ ok: true });
   } catch (err) {
     await conn.rollback();

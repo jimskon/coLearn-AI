@@ -266,6 +266,7 @@ function requireActivityEditor(getActivityId = (req) => req.params.activityId ??
 }
 
 module.exports = {
+  readId,
   isStaff,
   isDemoGuest,
   courseAccess,

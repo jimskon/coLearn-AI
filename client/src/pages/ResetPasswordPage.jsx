@@ -16,6 +16,7 @@ export default function ResetPasswordPage() {
     try {
       const res = await fetch(`${import.meta.env.VITE_API_BASE_URL}/api/auth/reset-password`, {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email, code, newPassword }),
       });

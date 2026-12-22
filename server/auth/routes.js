@@ -42,8 +42,8 @@ const emailRequests = createLimiter(EMAIL_REQUEST_LIMITS);
 const ipRequests = createLimiter(IP_REQUEST_LIMITS);
 const registrationGuesses = createLimiter(GUESS_LIMITS);
 
-// These values must be text: an object in a query parameter would change the
-// SQL itself (mysql2 expands it).
+// These values must be text: older mysql2 versions (package.json allows them)
+// expand an object in a query parameter into SQL.
 function allText(...values) {
   return values.every((value) => typeof value === 'string');
 }
@@ -258,12 +258,6 @@ router.post('/register', async (req, res) => {
   try {
     const conn = await pool.getConnection();
     try {
-      // Reject if already in real users
-      const [existing] = await conn.query('SELECT id FROM users WHERE email = ?', [email]);
-      if (existing.length > 0) {
-        return res.status(409).json({ error: 'Email already registered' });
-      }
-
       if (DEV_AUTO_VERIFY) {
         // Dev bypass: insert directly
         const { duplicate, user } = await createUserDirect({ name, email, password });
@@ -281,7 +275,13 @@ router.post('/register', async (req, res) => {
       }
 
       // ---- Normal path (pending + email) ----
+      // The same reply whether or not the address has an account (hashing
+      // first, so it takes as long); only a new address gets a code.
       const hashedPassword = await bcrypt.hash(password, 10);
+      const reply = { message: 'If that email is not registered yet, a confirmation code has been sent to it.' };
+      const [existing] = await conn.query('SELECT id FROM users WHERE email = ?', [email]);
+      if (existing.length > 0) return res.status(200).json(reply);
+
       const code = generateCode();
 
       // Remove old pending entry if exists
@@ -293,14 +293,9 @@ router.post('/register', async (req, res) => {
         [name, email, hashedPassword, code]
       );
 
-      await sendCodeEmail({
-        recipientEmail: email,
-        purpose: 'register',
-        code,
-        requestId: `register-${Date.now()}`,
-      });
-
-      return res.status(200).json({ message: 'Confirmation code sent to your email.' });
+      res.status(200).json(reply);
+      sendCodeInBackground({ recipientEmail: email, purpose: 'register', code });
+      return undefined;
     } finally {
       conn.release();
     }

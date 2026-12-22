@@ -13,6 +13,7 @@ const session = require('express-session');
 const db = require('../db');
 
 const RESET_REPLY = 'If that email has an account, a reset code has been sent to it.';
+const REGISTER_REPLY = 'If that email is not registered yet, a confirmation code has been sent to it.';
 
 function uniqueEmail(prefix) {
   return `${prefix}-${Date.now()}-${Math.random().toString(16).slice(2)}@example.com`;
@@ -334,7 +335,7 @@ test('register uses the remote relay when MAIL_DELIVERY_MODE=remote', async () =
   });
 
   assert.equal(response.status, 200);
-  assert.deepEqual(response.body, { message: 'Confirmation code sent to your email.' });
+  assert.deepEqual(response.body, { message: REGISTER_REPLY });
   assert.equal(relayCalls.length, 1);
   assert.equal(relayCalls[0].url, 'https://colearn-ai.com/mail-relay/v1/send-code');
   assert.equal(relayCalls[0].body.recipientEmail, email);
@@ -694,4 +695,27 @@ test('registration codes are limited per email', async (t) => {
   assert.equal(blocked.status, 429);
   assert.match(blocked.body.error, /^Too many codes requested\. Try again in 15 minutes\.$/);
   assert.equal(sent.length, 3);
+});
+
+test('register gives the same reply for registered and new emails', async (t) => {
+  await ensureSchema();
+  const { post, sent } = await startMailServer(t);
+  const user = await createVerifiedUser({ email: uniqueEmail('already-here') });
+  const fresh = uniqueEmail('brand-new');
+  created.pendingEmails.add(fresh);
+  created.pendingEmails.add(user.email);
+
+  for (const expectedStatus of [200, 200, 200, 429]) {
+    const known = await post('register', { name: 'X', email: user.email, password: 'Password123' });
+    const other = await post('register', { name: 'X', email: fresh, password: 'Password123' });
+    assert.equal(known.status, expectedStatus);
+    assert.equal(other.status, expectedStatus);
+    assert.deepEqual(known.body, other.body);
+  }
+  assert.deepEqual(sent.map((mail) => mail.to), [fresh, fresh, fresh]);
+
+  const knownVerify = await post('verify', { email: user.email, code: '000000' });
+  const otherVerify = await post('verify', { email: fresh, code: '000000' });
+  assert.equal(knownVerify.status, 400);
+  assert.deepEqual(knownVerify.body, otherVerify.body);
 });

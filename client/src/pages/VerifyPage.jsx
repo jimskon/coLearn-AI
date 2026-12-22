@@ -37,6 +37,13 @@ export default function VerifyPage() {
       <Card style={{ width: '100%', maxWidth: '400px' }}>
         <Card.Body>
           <h2 className="mb-4 text-center">Email Verification</h2>
+          {email && (
+            <Alert variant="info">
+              If <strong>{email}</strong> is not registered yet, we sent it a 6-digit code. If you
+              already have an account, no code is sent: <Link to="/">log in</Link> or{' '}
+              <Link to="/forgot-password">reset your password</Link>.
+            </Alert>
+          )}
           {error && <Alert variant="danger">{error}</Alert>}
           <Form onSubmit={handleVerify}>
             <Form.Group className="mb-3">

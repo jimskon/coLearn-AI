@@ -293,7 +293,7 @@ export default function useRunActivityData({
 
       {
         const docRes = await fetch(
-          `${API_BASE_URL}/api/activity-instances/${instanceId}/preview-doc`
+          `${API_BASE_URL}/api/activity-instances/${instanceId}/preview-doc`, { credentials: 'include' }
         );
         if (!docRes.ok) throw new Error(`instance preview failed ${docRes.status}`);
         const { lines } = await docRes.json();

@@ -118,7 +118,8 @@ function createTestServer(user = null) {
   });
 }
 
-async function requestJson(path, { method = 'GET', body, user = null } = {}) {
+// Acts as root unless a test passes its own user.
+async function requestJson(path, { method = 'GET', body, user = { id: null, role: 'root' } } = {}) {
   const server = await createTestServer(user);
   try {
     const response = await fetch(`${server.baseUrl}${path}`, {
@@ -779,8 +780,10 @@ test('enrollment routes enroll a student by course code and list enrollments', a
   );
   const courseId = remember('courses', courseResult.insertId);
 
+  const student = { id: studentId, role: 'student' };
   const enroll = await requestJson('/api/classes/enroll-by-code', {
     method: 'POST',
+    user: student,
     body: {
       userId: studentId,
       code,
@@ -794,6 +797,7 @@ test('enrollment routes enroll a student by course code and list enrollments', a
 
   const duplicate = await requestJson('/api/classes/enroll-by-code', {
     method: 'POST',
+    user: student,
     body: {
       userId: studentId,
       code,
@@ -802,7 +806,7 @@ test('enrollment routes enroll a student by course code and list enrollments', a
   assert.equal(duplicate.status, 400);
   assert.deepEqual(duplicate.body, { error: 'Already joined this instance' });
 
-  const enrollments = await requestJson(`/api/classes/user/${studentId}/enrollments`);
+  const enrollments = await requestJson(`/api/classes/user/${studentId}/enrollments`, { user: student });
   assert.equal(enrollments.status, 200);
   assert.ok(enrollments.body.some(course => course.id === courseId && course.code === code));
 });
@@ -813,6 +817,7 @@ test('enroll by code returns 404 for an unknown course code', async () => {
 
   const response = await requestJson('/api/classes/enroll-by-code', {
     method: 'POST',
+    user: { id: studentId, role: 'student' },
     body: {
       userId: studentId,
       code: uniqueName('missing').toUpperCase(),

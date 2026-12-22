@@ -4,16 +4,28 @@ const controller = require('./controller');
 const { google } = require('googleapis');
 const { authorize } = require('../utils/googleAuth');
 const { extractGoogleFileId } = require('../utils/googleIds');
+const requireAuth = require('../middleware/requireAuth');
+const {
+  requireActivityEditor,
+  requireClassEditor,
+  requireCourseManager,
+  requireRealStaff,
+} = require('../middleware/access');
+
+// Authoring routes: staff only. Students read an activity through their run
+// (/api/activity-instances/:id/preview-doc).
+router.use(requireAuth);
+const editor = requireActivityEditor();
 
 // ==========================
 // Activity CRUD Endpoints
 // ==========================
 
 // GET /activities
-router.get('/', controller.getAllActivities);
+router.get('/', requireRealStaff, controller.getAllActivities);
 
 // POST /activities
-router.post('/', controller.createActivity);
+router.post('/', requireClassEditor((req) => req.body?.class_id), controller.createActivity);
 
 
 // ==========================
@@ -21,7 +33,7 @@ router.post('/', controller.createActivity);
 // ==========================
 
 // GET /activities/preview?sheetUrl=...
-router.get('/preview', async (req, res) => {
+router.get('/preview', requireRealStaff, async (req, res) => {
   const { sheetUrl } = req.query;
   const sheetId = extractGoogleFileId(sheetUrl);
   if (!sheetId) {
@@ -55,7 +67,7 @@ router.get('/preview', async (req, res) => {
 // ==========================
 
 // GET /activities/preview-doc?docUrl=...
-router.get('/preview-doc', async (req, res) => {
+router.get('/preview-doc', requireRealStaff, async (req, res) => {
   const rawUrl = req.query.docUrl;
   //console.log("Previewing doc:", rawUrl);
 
@@ -95,9 +107,9 @@ router.get('/preview-doc', async (req, res) => {
 });
 
 // DELETE /activities/:name
-router.delete('/:name', controller.deleteActivity);
+router.delete('/:name', requireRealStaff, controller.deleteActivity);
 
-router.get('/check-access', async (req, res) => {
+router.get('/check-access', requireRealStaff, async (req, res) => {
   const { url } = req.query;
   if (!url) return res.json({ access: true });
 
@@ -117,22 +129,22 @@ router.get('/check-access', async (req, res) => {
   }
 });
 
-router.get('/:id/source', controller.getActivitySource);
-router.put('/:id/source', controller.saveActivitySource);
-router.put('/:id/edit-lease', controller.acquireActivityEditLease);
-router.post('/:id/edit-lease/heartbeat', controller.heartbeatActivityEditLease);
-router.delete('/:id/edit-lease', controller.releaseActivityEditLease);
-router.get('/:id/remote-status', controller.getRemoteSourceStatus);
-router.post('/:id/import-remote', controller.importRemoteSource);
-router.post('/:id/sandbox-instance', controller.ensureSandboxInstance);
+router.get('/:id/source', editor, controller.getActivitySource);
+router.put('/:id/source', editor, controller.saveActivitySource);
+router.put('/:id/edit-lease', editor, controller.acquireActivityEditLease);
+router.post('/:id/edit-lease/heartbeat', editor, controller.heartbeatActivityEditLease);
+router.delete('/:id/edit-lease', editor, controller.releaseActivityEditLease);
+router.get('/:id/remote-status', editor, controller.getRemoteSourceStatus);
+router.post('/:id/import-remote', editor, controller.importRemoteSource);
+router.post('/:id/sandbox-instance', editor, controller.ensureSandboxInstance);
 
 // GET /activities/:name
-router.get('/:id', controller.getActivity);
+router.get('/:id', editor, controller.getActivity);
 
 // POST /activities/:name/launch
-router.post('/:name/launch', controller.launchActivityInstance);
+router.post('/:name/launch', requireCourseManager((req) => req.body?.courseId), controller.launchActivityInstance);
 
-router.patch('/:id/is-test', controller.setIsTest);
+router.patch('/:id/is-test', editor, controller.setIsTest);
 
 
 

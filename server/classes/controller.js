@@ -7,6 +7,7 @@ const { inferAuthoredModeFromActivity } = require('../utils/activityType');
 const { ensureDemoModeSchema } = require('../utils/demoModeSchema');
 const { ensureActivitySourceSchema } = require('../utils/activitySourceSchema');
 const { recordAuditEvent } = require('../utils/auditLogger');
+const { isStaff, isDemoGuest } = require('../middleware/access');
 
 // Creator models come from CREATOR_MODELS in server/.env (first = default).
 // A missing or unlisted model (e.g. a retired one) uses the default.
@@ -85,7 +86,8 @@ exports.getAllClasses = async (req, res) => {
   try {
     await ensureDemoModeSchema();
     const [rows] = await db.query('SELECT * FROM pogil_classes');
-    res.json(toPlain(rows));
+    const full = isStaff(req.user) && !isDemoGuest(req.user);
+    res.json(full ? toPlain(rows) : rows.map(({ id, name }) => ({ id, name })));
   } catch (err) {
     console.error("Error fetching classes:", err);
     res.status(500).json({ error: 'Failed to fetch classes' });

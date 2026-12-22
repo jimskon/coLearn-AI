@@ -12,7 +12,7 @@ export default function ManageClassActivitiesPage() {
   const [newActivity, setNewActivity] = useState({ name: '', title: '', sheet_url: '' });
 
   useEffect(() => {
-    fetch(`/api/activities/by-class/${classId}`)
+    fetch(`/api/activities/by-class/${classId}`, { credentials: 'include' })
       .then(res => res.json())
       .then(data => setActivities(data));
   }, [classId]);
@@ -25,6 +25,7 @@ export default function ManageClassActivitiesPage() {
     console.log("🚀 handleAdd called with:", newActivity);
 
     const res = await fetch('/api/activities', {
+      credentials: 'include',
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...newActivity, createdBy: user.id, class_id: classId })
@@ -48,6 +49,7 @@ export default function ManageClassActivitiesPage() {
 
   const handleUpdate = async (activity) => {
     const res = await fetch(`/api/activities/${activity.name}`, {
+      credentials: 'include',
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(activity)
@@ -57,7 +59,7 @@ export default function ManageClassActivitiesPage() {
   };
 
   const handleDelete = async (name) => {
-    await fetch(`/api/activities/${name}`, { method: 'DELETE' });
+    await fetch(`/api/activities/${name}`, { credentials: 'include', method: 'DELETE' });
     setActivities(activities.filter(a => a.name !== name));
   };
 

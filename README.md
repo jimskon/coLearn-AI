@@ -50,6 +50,8 @@ The recommended install method is the three-stage server install flow in this re
 
 For a fresh install or a brand-new server, the repo must include an up-to-date `schema.sql` snapshot at the repo root. After importing that snapshot, the install scripts also run `migrations/run-all.sh` so the database lands on the latest schema. Migrations are applied once each and recorded in `schema_migrations`; see [migrations/README.md](migrations/README.md), which also covers the fingerprint check that past work is unchanged after an upgrade.
 
+To update a running server, use [scripts/upgrade.sh](scripts/upgrade.sh): it builds and tests the new version beside the running one, backs up, migrates, checks past work and undoes itself if anything is wrong. See [docs/upgrading.md](docs/upgrading.md).
+
 Typical install flow:
 
 1. Run [01_server_bootstrap.sh](01_server_bootstrap.sh) as `root`

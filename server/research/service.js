@@ -469,6 +469,10 @@ async function generateActivityAiSummary(db, req, courseId, activityId, requestJ
   const result = await requestJson(messages, envTokens('ACTIVITY_SUMMARY_TOKENS', 4000), {
     setting: 'ACTIVITY_SUMMARY_TOKENS',
     where: 'activity summary',
+    job: 'summary',
+    allowFallback: true,
+    courseId,
+    activityId,
   });
   const saved = {
     generatedAt: new Date().toISOString(),

@@ -3421,6 +3421,7 @@ async function submitTest(req, res) {
             selected: selectedChoice,
             correctAnswer: fullCredit,
             practice: practiceContext,
+            instanceId: Number(instanceId),
           });
           if (hint) responseFeedback = hint;
         }

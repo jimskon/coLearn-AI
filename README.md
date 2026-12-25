@@ -187,7 +187,47 @@ The check runs every minute (`server/research/autoEnd.js`). Events: `activity_en
 
 ## AI models
 
-Every AI model the system uses is set in `server/.env`; restart the server after changing one. Model names change as OpenAI retires them, so update these lists rather than the code. A missing setting uses the default shown.
+The system can use **OpenAI** or **Anthropic** (Claude). Everything is set in `server/.env`; restart the server after a change. Model names change as providers retire them, so update these settings rather than the code.
+
+### Using Anthropic
+
+```bash
+AI_PROVIDER=anthropic
+ANTHROPIC_API_KEY=...
+AI_MODEL=claude-opus-5-6
+AI_MODEL_CHOICES=claude-opus-5-6,claude-sonnet-5-6,claude-haiku-5-5,gpt-6-luna
+AI_FALLBACK_MODEL=gpt-6-luna
+AI_MONTHLY_BUDGET=300
+```
+
+To go back to OpenAI, set `AI_PROVIDER=openai`. A server with none of these lines uses OpenAI with the `OPENAI_*` settings below. Run the database migrations too (`028`): without it the AI works, but no use is recorded and instructors cannot choose a model.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `AI_PROVIDER` | told by `AI_MODEL`, else `openai` | `openai` or `anthropic`: the provider of the default model. |
+| `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` | none | A key for each provider in use, the fallback's included. |
+| `AI_MODEL` | `claude-opus-5-6` for Anthropic, `OPENAI_MODEL` for OpenAI | The default model for everything. Ignored if it belongs to the other provider. |
+| `AI_MODEL_CHOICES` | the three Claude models above for Anthropic; none for OpenAI | What an instructor may choose for a group activity. Providers can be mixed; a model whose provider has no key is left out. With one choice there is no menu. |
+| `AI_GRADING_MODEL` | `AI_MODEL` | Everything `OPENAI_GRADING_MODEL` covers, for either provider. |
+| `AI_FALLBACK_MODEL` | none | Answers when a model fails, takes too long, declines, or the budget is used up. |
+| `AI_MONTHLY_BUDGET` | none | Dollars a month for this server. |
+| `AI_PRICES` | built in | Prices for the cost estimates, per million tokens: `model:input/cached/output`, comma-separated. Needed only for a model the server does not know, or after a price change (`server/ai/pricing.js`). |
+
+A model whose name starts with `claude-` goes to Anthropic; any other goes to OpenAI.
+
+**Choosing a model for a class.** Instructors choose the model for a group activity on **Group Setup** before class, or on **View Groups** during class. It applies to every group from its next **Check**, and to `\ai` blocks that name no model. The choice is kept per course and activity (`activity_ai_models`) and logged (`ai_model_changed` in `audit_log`). Demo visitors cannot change it.
+
+**Tests and assignments** always use the server's grading model, so everyone is graded alike: no choice, no fallback, and no switch when the budget is used up. If that model fails, the question says so and can be regraded.
+
+**When the AI fails.** The fallback model is asked. If that fails too, or there is none, a group sees that AI feedback is unavailable and may continue; it does not count as an attempt.
+
+**Use and cost.** Every call is recorded in `ai_usage`: time, activity, run, purpose, model, tokens, estimated cost, how long it took, and how it ended. Never a prompt, an answer, or a student. View Groups shows the totals for the activity and each group, refreshed every 10 seconds, and the server's month (UTC, like the providers' bills). Costs are estimates from list prices; the provider's bill is exact.
+
+**Budget.** At 80% of `AI_MONTHLY_BUDGET`, View Groups shows a warning. At 100%, everything except the grading of tests and assignments moves to `AI_FALLBACK_MODEL` until the next month. Without a fallback, nothing changes. Set a spend limit with the provider as well: that one is a hard stop.
+
+### OpenAI models and lists
+
+A missing setting uses the default shown. With `AI_PROVIDER=anthropic`, `OPENAI_MODEL` and `OPENAI_GRADING_MODEL` are not used, and the two lists start with `AI_MODEL` (and are `AI_MODEL_CHOICES` when not set).
 
 | Setting | Default | Used for |
 |---|---|---|
@@ -207,7 +247,9 @@ Every AI model the system uses is set in `server/.env`; restart the server after
 | `GRADING_REASONING_EFFORT` | blank | Everything that uses `OPENAI_GRADING_MODEL`. |
 | `CREATOR_REASONING_EFFORT` | blank | The activity creator. |
 
-Older models (GPT-4 and earlier, e.g. `gpt-4o-mini`) are not reasoning models: they get no reasoning effort and use a temperature instead.
+**Claude** takes `low`, `medium`, `high`, `xhigh`, `max` in the same settings (`none` and `minimal` count as `low`). Blank means `low` for group **Check** feedback and `medium` for grading and the creator.
+
+Older OpenAI models (GPT-4 and earlier, e.g. `gpt-4o-mini`) are not reasoning models: they get no reasoning effort and use a temperature instead.
 
 **Changing models** may call for new token limits (below): a model that reasons more needs more output tokens. The `AI tokens: used/limit` line on graded questions and the warnings in View Groups → **Summary** show when a limit is close or reached.
 
@@ -230,6 +272,8 @@ Every limit can be set in `server/.env`; restart the server after changing one. 
 | `CREATOR_REVISION_TOKENS` | 3200 | Activity creator: revising one question. If the result is cut off, it retries once at double the limit. |
 | `ACTIVITY_SUMMARY_TOKENS` | 4000 | View Groups → **Summary** → **Generate AI summary**. |
 | `TRIAL_ANSWER_TOKENS` | 4000 | Creator Workbench → **Trial Run**: writing the answer (and code) for one question, and checking the feedback a near miss got. **Near miss, then fixed** writes two answers in one call and gets twice this limit. |
+
+**Claude models** always think before answering, so a Claude call gets at least 4000 tokens (8000 in the activity creator) even when the setting is lower.
 
 Raising a limit costs nothing on ordinary calls: the model uses only what it needs. It only allows long answers to finish.
 

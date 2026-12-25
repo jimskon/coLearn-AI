@@ -43,6 +43,9 @@ function RUNTRACE(tag, obj) {
 const DEBUG_FILES = false;
 const PAGE_TAG = 'RUN';
 
+// Longer than the server takes to try the AI model and then its fallback.
+const AI_CHECK_TIMEOUT_MS = 45000;
+
 let globalRetriesRequired = 1;
 
 
@@ -1501,7 +1504,7 @@ export default function RunActivityPage({
       const url = `${API_BASE_URL}/api/ai/evaluate-response`;
 
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 20000);
+      const timeoutId = setTimeout(() => controller.abort(), AI_CHECK_TIMEOUT_MS);
       let res;
       try {
         res = await fetch(url, {
@@ -2519,8 +2522,7 @@ export default function RunActivityPage({
           const t0 = performance.now();
 
           const controller = new AbortController();
-          const timeoutMs = 20000;
-          const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+          const timeoutId = setTimeout(() => controller.abort(), AI_CHECK_TIMEOUT_MS);
 
           let aiRes, rawText, data;
 

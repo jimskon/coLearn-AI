@@ -1,5 +1,4 @@
 // server/ai/controller.js
-const OpenAI = require("openai");
 const {
   resolveActivityLanguage,
   configuredDefaultLanguage,
@@ -8,9 +7,10 @@ require("dotenv").config();
 
 const { randomUUID } = require('crypto');
 const {
-  envTokens, getAiModels, pickModel, isReasoningModel, envReasoningEffort,
+  envTokens, getAiModels, pickModel, isModelUsable, isReasoningModel, envReasoningEffort,
 } = require('../utils/runtimeFeatures');
-const { recordAiTokenLimit, chatHitLimit, responseHitLimit } = require('../utils/auditLogger');
+const { runAi, openai, UNAVAILABLE_FEEDBACK } = require('./client');
+const { modelForRun } = require('./usage');
 const db = require("../db");
 const crypto = require("crypto");
 
@@ -21,50 +21,14 @@ function sha256Hex(s) {
 const { gradeTestQuestionHttp, gradeTestQuestion } = require("./grading");
 const { HINT_GIVEAWAY_RULE } = require("./hintRules");
 
-// When no usable key is configured, hand every caller a stub client instead of
-// a real one. Guarding at the call sites was wrong: it skipped input validation
-// and the pre-model heuristics (gibberish rejection, off-topic fallback, retry
-// bookkeeping) that run before any request is made. Replacing the client leaves
-// all of that intact and substitutes only the network hop.
-//
-// Tests that drive the model swap methods onto __testHooks.openai, which is this
-// same object, so their stubs continue to take precedence.
-function createStubOpenAI() {
-  return {
-    chat: {
-      completions: {
-        // Callers request response_format json_object and JSON.parse the content.
-        // An unavailable evaluator must never silently approve an answer. It
-        // returns the normal revise shape so the retry gate can offer the
-        // explicit Continue option instead of treating an outage as success.
-        create: async () => ({
-          choices: [{
-            message: {
-              content: JSON.stringify({
-                decision: 'revise',
-                feedback: 'AI feedback is temporarily unavailable. Please review your response and try again, or continue when that option is available.',
-                revision_requirement: 'Provide a response that addresses the question.',
-                revision_severity: 'normal',
-              })
-            }
-          }],
-        }),
-      },
-    },
-    responses: {
-      create: async () => ({ output_text: '', status: 'completed', output: [] }),
-    },
-  };
-}
-
-const openai = isAiConfigured()
-  ? new OpenAI({ apiKey: process.env.OPENAI_API_KEY })
-  : createStubOpenAI();
 // Models and reasoning effort (server/.env; see README, "AI models").
 const AI_MODELS = getAiModels();
-const MODEL = AI_MODELS.feedback;
 const FEEDBACK_REASONING_EFFORT = envReasoningEffort('FEEDBACK_REASONING_EFFORT');
 const AI_BLOCK_REASONING_EFFORT = envReasoningEffort('AI_BLOCK_REASONING_EFFORT', 'low');
+// How long a group waits for one model before the fallback is asked, or the
+// check counts as unavailable. The student page gives up after 45 seconds.
+const CHECK_TIMEOUT_MS = 20 * 1000;
+const AI_BLOCK_TIMEOUT_MS = 60 * 1000;
 // Output-token limits (server/.env; see README, "AI token limits").
 const AI_BLOCK_TOKENS = envTokens('AI_BLOCK_TOKENS', 1600);
 const GROUP_FEEDBACK_TOKENS = envTokens('GROUP_FEEDBACK_TOKENS', 700);
@@ -104,6 +68,34 @@ function getActivityFeedbackLanguage(value) {
   return resolveActivityLanguage(value, configuredDefaultLanguage());
 }
 
+const nullable = (schema) => ({ anyOf: [schema, { type: 'null' }] });
+const TEXT_OR_NULL = nullable({ type: 'string' });
+
+// The replies the two Check prompts ask for.
+const ANSWER_CHECK_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['decision', 'feedback', 'student_question', 'revision_requirement', 'revision_severity'],
+  properties: {
+    decision: { type: 'string', enum: ['accepted', 'revise'] },
+    feedback: TEXT_OR_NULL,
+    student_question: TEXT_OR_NULL,
+    revision_requirement: TEXT_OR_NULL,
+    revision_severity: { type: 'string', enum: ['normal', 'serious'] },
+  },
+};
+const CODE_CHECK_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['accepted', 'feedback', 'error_line', 'error_reason'],
+  properties: {
+    accepted: { type: 'boolean' },
+    feedback: TEXT_OR_NULL,
+    error_line: TEXT_OR_NULL,
+    error_reason: TEXT_OR_NULL,
+  },
+};
+
 function normalizeInlineAiConversationHistory(value) {
   if (!Array.isArray(value)) return [];
 
@@ -119,23 +111,6 @@ function normalizeInlineAiConversationHistory(value) {
     })
     .filter(Boolean)
     .slice(-20);
-}
-
-function getResponseOutputText(response) {
-  const convenienceText = String(response?.output_text || '').trim();
-  if (convenienceText) return convenienceText;
-
-  // Some Responses API/SDK versions expose only the canonical output array,
-  // rather than the output_text convenience field.
-  const parts = Array.isArray(response?.output)
-    ? response.output.flatMap((item) => Array.isArray(item?.content) ? item.content : [])
-    : [];
-  return parts
-    .filter((part) => part?.type === 'output_text' && typeof part.text === 'string')
-    .map((part) => part.text.trim())
-    .filter(Boolean)
-    .join('\n')
-    .trim();
 }
 
 console.log("[AI_FINGERPRINT] controller.js loaded at", new Date().toISOString(), "AI_DEBUG=", process.env.AI_DEBUG);
@@ -267,35 +242,15 @@ function normalizeAIResult(obj) {
   };
 }
 
-// ---------------------------------------------------------------------------
-// AI availability
-//
-// The OpenAI client is constructed with whatever OPENAI_API_KEY is set, so a
-// placeholder like 'test-key' does NOT disable it -- it produces a live request
-// and a 401. runInlineAiCompletion already guarded against that; the evaluation
-// paths did not, so any test that reached them tried to authenticate against
-// the real API and failed the run.
-//
-// A deployment with no key configured must not silently accept work. The stub
-// preserves the normal revise/Continue workflow and clearly tells the group
-// that feedback is unavailable.
-//
-// Tests that DO want the model path set a non-placeholder key and intercept the
-// network (see tests/aiRoutes.validation.test.js, which uses 'live-test-key').
-// ---------------------------------------------------------------------------
-function isAiConfigured() {
-  const key = process.env.OPENAI_API_KEY;
-  return !!key && key !== 'test-key';
-}
-
-let warnedAiUnconfigured = false;
-function warnAiUnconfigured(where) {
-  if (warnedAiUnconfigured) return;
-  warnedAiUnconfigured = true;
-  console.warn(
-    `[ai] OPENAI_API_KEY is missing or a placeholder; skipping model calls ` +
-    `(first hit: ${where}). Submissions will remain in revise state until explicitly continued.`
-  );
+// No model gave a proper reply. The group is told so and may continue; the
+// attempt is not counted, and nothing suggests that the answer was wrong.
+function sendAiUnavailable(res) {
+  return sendAI(res, {
+    accepted: false,
+    decision: 'revise',
+    feedback: UNAVAILABLE_FEEDBACK,
+    canContinue: true,
+  });
 }
 
 function sendAI(res, payload, status = 200) {
@@ -326,7 +281,7 @@ function sendAI(res, payload, status = 200) {
 // ---------------------------------------------------------------------------
 // Inline AI help
 //
-// runInlineAiCompletion() holds the prompt construction and the OpenAI call so
+// runInlineAiCompletion() holds the prompt construction and the AI call so
 // that both the stateless editor-preview path (assistInlineActivity) and the
 // persisted, active-student-gated activity path (assistActivityAi) behave
 // identically. Only the surrounding bookkeeping differs.
@@ -346,7 +301,11 @@ async function runInlineAiCompletion({
   activityLanguage = '',
   instanceId = null,
 }) {
-  const selectedModel = getInlineAiModel(model);
+  // A model named in the activity wins; otherwise the one chosen for this class.
+  const chosen = await modelForRun(instanceId);
+  const selectedModel = AI_MODELS.aiBlock.includes(String(model || '').trim()) || chosen === AI_MODELS.feedback
+    ? getInlineAiModel(model)
+    : chosen;
   const feedbackLanguage = getActivityFeedbackLanguage(activityLanguage);
 
   const cleanedInput = String(studentInput || '').trim();
@@ -356,7 +315,7 @@ async function runInlineAiCompletion({
     throw err;
   }
 
-  if (!process.env.OPENAI_API_KEY || process.env.OPENAI_API_KEY === 'test-key') {
+  if (!isModelUsable(selectedModel) && !isModelUsable(getAiModels().fallback)) {
     return {
       response: 'AI help is not configured on this server yet.',
       demo: true,
@@ -407,32 +366,30 @@ async function runInlineAiCompletion({
   // allowance can be used up before any visible text. Inline classroom help is
   // short and direct: low reasoning effort (AI_BLOCK_REASONING_EFFORT) with
   // room for an answer. Non-reasoning models keep the old 500 cap.
-  const reasoning = isReasoningModel(selectedModel);
-  const request = {
-    model: selectedModel,
-    instructions: system,
-    input: user,
-    text: { format: { type: 'text' } },
-    max_output_tokens: reasoning ? AI_BLOCK_TOKENS : Math.min(500, AI_BLOCK_TOKENS),
+  const request = (useModel) => {
+    const reasoning = isReasoningModel(useModel);
+    return {
+      model: useModel,
+      instructions: system,
+      input: user,
+      text: { format: { type: 'text' } },
+      max_output_tokens: reasoning ? AI_BLOCK_TOKENS : Math.min(500, AI_BLOCK_TOKENS),
+      ...(reasoning && AI_BLOCK_REASONING_EFFORT ? { reasoning: { effort: AI_BLOCK_REASONING_EFFORT } } : {}),
+    };
   };
-  if (reasoning && AI_BLOCK_REASONING_EFFORT) {
-    request.reasoning = { effort: AI_BLOCK_REASONING_EFFORT };
-  }
 
-  const response = await openai.responses.create(request);
-  if (responseHitLimit(response)) {
-    recordAiTokenLimit({ setting: 'AI_BLOCK_TOKENS', limit: request.max_output_tokens, model: selectedModel, where: 'AI block', activityInstanceId: instanceId });
-  }
-
-  const outputText = getResponseOutputText(response);
-  if (!outputText) {
-    console.warn('[inline-ai] empty model response', {
-      model: selectedModel,
-      status: response?.status || null,
-      incompleteReason: response?.incomplete_details?.reason || null,
-      outputItems: Array.isArray(response?.output) ? response.output.length : 0,
-    });
-  }
+  const { text: outputText } = await runAi({
+    job: 'ai_block',
+    api: 'responses',
+    model: selectedModel,
+    request,
+    effort: AI_BLOCK_REASONING_EFFORT,
+    claudeEffort: 'low',
+    timeoutMs: AI_BLOCK_TIMEOUT_MS,
+    limitSetting: 'AI_BLOCK_TOKENS',
+    where: 'AI block',
+    instanceId,
+  });
 
   return {
     response: outputText || 'The AI did not return a response.',
@@ -1947,34 +1904,34 @@ async function evaluateStudentResponse(req, res) {
   const obviouslyBad = !answerRaw || looksGibberish(answerRaw);
 
   try {
-    const chat = await openai.chat.completions.create(buildChatCompletionOptions({
-      model: MODEL,
-      messages: [
-        { role: "system", content: sys },
-        { role: "user", content: user },
-      ],
-      temperature: 0.2,
-      maxTokens: GROUP_FEEDBACK_TOKENS,
-      responseFormat: { type: "json_object" },
-      reasoningEffort: FEEDBACK_REASONING_EFFORT,
-    }));
-    if (chatHitLimit(chat)) {
-      recordAiTokenLimit({ setting: 'GROUP_FEEDBACK_TOKENS', limit: GROUP_FEEDBACK_TOKENS, model: MODEL, where: 'written-answer feedback', req, activityInstanceId: instanceId });
-    }
-
-    const raw = (chat.choices?.[0]?.message?.content ?? "").trim();
-    const jsonMatch = raw.match(/\{[\s\S]*\}/);
-
-    let obj;
-    try {
-      obj = jsonMatch ? JSON.parse(jsonMatch[0]) : JSON.parse(raw);
-    } catch {
-      accepted = false;
-      feedback = policy.requirementsOnly
-        ? buildQuestionAnchoredHint(questionText, answerRaw)
-        : "I couldn't interpret that response. Please answer the question with one concrete detail tied to the code or output.";
-      return await applyGateAndSend();
-    }
+    const reply = await runAi({
+      job: 'answer_check',
+      model: await modelForRun(instanceId),
+      request: (model) => buildChatCompletionOptions({
+        model,
+        messages: [
+          { role: "system", content: sys },
+          { role: "user", content: user },
+        ],
+        temperature: 0.2,
+        maxTokens: GROUP_FEEDBACK_TOKENS,
+        responseFormat: { type: "json_object" },
+        reasoningEffort: FEEDBACK_REASONING_EFFORT,
+      }),
+      json: true,
+      schema: ANSWER_CHECK_SCHEMA,
+      effort: FEEDBACK_REASONING_EFFORT,
+      claudeEffort: 'low',
+      cacheSystem: true, // the same for every group and question of an activity
+      timeoutMs: CHECK_TIMEOUT_MS,
+      stubReply: true,
+      limitSetting: 'GROUP_FEEDBACK_TOKENS',
+      where: 'written-answer feedback',
+      req,
+      instanceId,
+    });
+    if (!reply.usable) return sendAiUnavailable(res);
+    const obj = JSON.parse(reply.text);
 
     const norm = normalizeAIResult(obj);
     accepted = norm.accepted;
@@ -2055,13 +2012,8 @@ async function evaluateStudentResponse(req, res) {
 
     return await applyGateAndSend();
   } catch (err) {
-    console.error("❌ OpenAI evaluateStudentResponse failed:", err);
-
-    accepted = false;
-    feedback = policy.requirementsOnly
-      ? buildQuestionAnchoredHint(questionText, answerRaw)
-      : "I couldn't interpret that response. Please answer the question with one concrete detail tied to the code or output.";
-    return await applyGateAndSend();
+    console.error("❌ evaluateStudentResponse failed:", err);
+    return sendAiUnavailable(res);
   }
 }// <-- closes evaluateStudentResponse
 
@@ -2128,6 +2080,7 @@ async function evaluatePythonCode(req, res) {
 
   // ✅ ADD THIS (Step 2 already, but keep it)
   console.log("[EVAL_CODE RESULT]", result);
+  if (result.unavailable) return sendAiUnavailable(res);
 
   // ---- EXISTING LINE ----
   const { groupNum, answeredByUserId, retriesRequired } = req.body || {};
@@ -2235,7 +2188,7 @@ function enforceOnlyKeys(obj, allowedKeys) {
 }
 
 /**
- * Call OpenAI and parse JSON STRICTLY.
+ * Call the AI and parse JSON STRICTLY.
  * - messages: [{role, content}, ...]
  * - allowedKeys: enforce exact key set (no extras, no missing)
  * Throws on any contract violation.
@@ -2249,18 +2202,24 @@ async function callLLMJsonStrict({
   async function doCall(extraMsg) {
     const msgs = extraMsg ? [...messages, extraMsg] : messages;
 
-    return await openai.chat.completions.create(buildChatCompletionOptions({
-      model: MODEL,
-      messages: msgs,
-      temperature,
-      maxTokens: max_tokens,
-      responseFormat: { type: "json_object" }, // ✅ force JSON output
-    }));
+    const reply = await runAi({
+      job: 'other',
+      model: AI_MODELS.feedback,
+      request: (model) => buildChatCompletionOptions({
+        model,
+        messages: msgs,
+        temperature,
+        maxTokens: max_tokens,
+        responseFormat: { type: "json_object" }, // ✅ force JSON output
+      }),
+      json: true,
+      stubReply: true,
+    });
+    return reply.text;
   }
 
   // Try #1
-  let chat = await doCall(null);
-  let raw = (chat.choices?.[0]?.message?.content ?? "").trim();
+  let raw = await doCall(null);
 
   if (AI_DEBUG) logModelRaw("[callLLMJsonStrict#1]", raw);
 
@@ -2268,13 +2227,12 @@ async function callLLMJsonStrict({
 
   // Retry once if parse fails anyway
   if (!obj) {
-    chat = await doCall({
+    raw = await doCall({
       role: "user",
       content:
         'Your previous reply was not valid JSON. Reply again with ONLY a JSON object. No markdown, no commentary.',
     });
 
-    raw = (chat.choices?.[0]?.message?.content ?? "").trim();
     if (AI_DEBUG) logModelRaw("[callLLMJsonStrict#2]", raw);
 
     obj = safeJsonObject(raw);
@@ -2490,44 +2448,55 @@ ${rules ? "\n" + rules : ""}
     console.log("[AI_DEBUG] PROMPT len:", prompt.length);
   }
 
-  let chat;
+  // Fail-open for callers, with a flag so a Check can say it was not done.
+  const unavailable = { ...base, unavailable: true };
+  let raw;
   try {
-    chat = await openai.chat.completions.create(buildChatCompletionOptions({
-      model: MODEL,
-      messages: [
-        {
-          role: "system",
-          content: [
-            "You are a careful code-evaluation assistant. Accept any correct solution that satisfies the task. Do not overfit to the sample response.",
-            `Class-level AI policy:\n${classGuide}`,
-            aGuide
-              ? `Activity-level refinement (takes precedence over class policy where stated):\n${aGuide}`
-              : "",
-          ].filter(Boolean).join("\n"),
-        },
-        { role: "user", content: prompt },
-      ],
-      temperature: 0.2,
-      maxTokens: CODE_FEEDBACK_TOKENS,
-      reasoningEffort: FEEDBACK_REASONING_EFFORT,
-    }));
+    const reply = await runAi({
+      job: 'code_check',
+      model: await modelForRun(instanceId),
+      request: (model) => buildChatCompletionOptions({
+        model,
+        messages: [
+          {
+            role: "system",
+            content: [
+              "You are a careful code-evaluation assistant. Accept any correct solution that satisfies the task. Do not overfit to the sample response.",
+              `Class-level AI policy:\n${classGuide}`,
+              aGuide
+                ? `Activity-level refinement (takes precedence over class policy where stated):\n${aGuide}`
+                : "",
+            ].filter(Boolean).join("\n"),
+          },
+          { role: "user", content: prompt },
+        ],
+        temperature: 0.2,
+        maxTokens: CODE_FEEDBACK_TOKENS,
+        reasoningEffort: FEEDBACK_REASONING_EFFORT,
+      }),
+      json: true,
+      schema: CODE_CHECK_SCHEMA,
+      effort: FEEDBACK_REASONING_EFFORT,
+      claudeEffort: 'low',
+      timeoutMs: CHECK_TIMEOUT_MS,
+      stubReply: true,
+      limitSetting: 'CODE_FEEDBACK_TOKENS',
+      where: 'code feedback',
+      instanceId,
+    });
+    if (!reply.usable) return unavailable;
+    raw = reply.text;
   } catch (err) {
-    console.error("❌ OpenAI evaluateCode failed:", err);
-    return base;
+    console.error("❌ evaluateCode failed:", err);
+    return unavailable;
   }
-  if (chatHitLimit(chat)) {
-    recordAiTokenLimit({ setting: 'CODE_FEEDBACK_TOKENS', limit: CODE_FEEDBACK_TOKENS, model: MODEL, where: 'code feedback', activityInstanceId: instanceId });
-  }
-
-  // ✅ define raw BEFORE any logging that references it
-  const raw = (chat.choices?.[0]?.message?.content ?? "").trim();
 
   if (process.env.AI_DEBUG === "1") {
-    console.log("[AI_DEBUG] OpenAI raw (first 400):", raw.slice(0, 400));
+    console.log("[AI_DEBUG] model raw (first 400):", raw.slice(0, 400));
   }
 
 const obj = safeJsonObject(raw);
-if (!obj) return base;
+if (!obj) return unavailable;
 
 const norm = normalizeAIResult(obj);
 let { accepted } = norm;
@@ -2617,7 +2586,7 @@ async function evaluateCppCode(req, res) {
     timerDurationMs: timerDurationMs != null ? Number(timerDurationMs) : null,
     supportingFiles,
   });
-
+  if (result.unavailable) return sendAiUnavailable(res);
 
   const { groupNum, answeredByUserId, retriesRequired } = req.body || {};
   const groupSubmissionString =

@@ -21,6 +21,9 @@ import { formatUtcToLocal, parseUtcDbDatetime } from '../utils/time';
 import GroupActivityStrip, { StripKeyButton } from '../components/research/GroupActivityStrip';
 import ObservationButtons from '../components/research/ObservationButtons';
 import ActivitySummaryModal from '../components/research/ActivitySummaryModal';
+import AiModelBar from '../components/AiModelBar';
+import useAiModel from '../hooks/useAiModel';
+import { usageText } from '../utils/aiUsage';
 
 function progressLabelFromInstanceRow(g) {
   // For assignments, use submitted_at / has_responses rather than the
@@ -268,6 +271,7 @@ export default function ViewGroupsPage() {
   const isDemoInstructor = user?.demo_mode === 'instructor';
   // Tests and assignments give each student a private instance — 'add to group' = 'enroll student'
   const isSoloMode = activityType === 'test' || activityType === 'assignment';
+  const ai = useAiModel(courseId, activityId, { live: true });
 
   // Group setup / unassigned-students panel
   const [selectedUnassigned, setSelectedUnassigned] = useState(new Set());
@@ -990,6 +994,12 @@ export default function ViewGroupsPage() {
           </div>
         </div>
 
+        {ai.data ? (
+          <div className="pb-3">
+            <AiModelBar ai={ai} graded={isSoloMode} showUsage />
+          </div>
+        ) : null}
+
         {isDemoClass && (
           <div className="pb-3">
             <Button
@@ -1368,6 +1378,9 @@ export default function ViewGroupsPage() {
                       </div>
                     )}
                     {activityType !== 'assignment' && <GroupProgressBars group={group} />}
+                    {ai.data?.usage?.runs?.[instanceId] ? (
+                      <div className="small text-muted mt-2">AI: {usageText(ai.data.usage.runs[instanceId])}</div>
+                    ) : null}
                   </Card.Body>
                 </Card>
               </Col>

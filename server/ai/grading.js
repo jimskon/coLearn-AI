@@ -1,12 +1,12 @@
 // server/ai/grading.js
-const OpenAI = require("openai");
 require("dotenv").config();
 const { envTokens, getAiModels, isReasoningModel, envReasoningEffort } = require("../utils/runtimeFeatures");
-const { AiTokenLimitError, recordAiTokenLimit, chatHitLimit } = require("../utils/auditLogger");
+const { AiTokenLimitError } = require("../utils/auditLogger");
+const { runAi } = require("./client");
 const { HINT_GIVEAWAY_RULE } = require("./hintRules");
 
-const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
-// OPENAI_GRADING_MODEL, else OPENAI_MODEL (server/.env; see README, "AI models").
+// One model for the whole server, so everyone is graded alike: an instructor's
+// choice for an activity does not apply here (server/.env; see README, "AI models").
 const MODEL = getAiModels().grading;
 const GRADING_REASONING_EFFORT = envReasoningEffort("GRADING_REASONING_EFFORT");
 
@@ -89,58 +89,64 @@ function formatCodeBundle(codeCells = []) {
 const GRADING_TOKENS = envTokens('GRADING_TOKENS', 2500);
 // Practice-mode hint after a wrong multiple-choice pick (PRACTICE_HINT_TOKENS).
 const PRACTICE_HINT_TOKENS = envTokens('PRACTICE_HINT_TOKENS', 300);
+const GRADING_TIMEOUT_MS = 120 * 1000;
 
-// limitInfo names the .env setting behind maxCompletionTokens, so a cut-off
-// response can be reported: { setting, where, instanceId }.
-async function requestJsonGrade(messages, maxCompletionTokens = GRADING_TOKENS, limitInfo = {}) {
-  const chat = await openai.chat.completions.create({
+const replySchema = (properties) => ({
+  type: "object",
+  additionalProperties: false,
+  required: Object.keys(properties),
+  properties,
+});
+const NUMBER = { type: "number" };
+const TEXT = { type: "string" };
+
+// info says what the call is for:
+//   job            how the call is counted (ai_usage.job)
+//   setting, where the .env setting behind maxCompletionTokens, and a name, so a
+//                  cut-off reply can be reported
+//   instanceId, courseId, activityId   what the use is counted under
+//   allowFallback  true: AI_FALLBACK_MODEL may answer when this model fails.
+//                  Left out for test and assignment scores, which must all come
+//                  from one model; those report the failure and can be regraded.
+//   schema         JSON schema of the reply (enforced by Claude only)
+async function requestJsonGrade(messages, maxCompletionTokens = GRADING_TOKENS, info = {}) {
+  const setting = info.setting || "GRADING_TOKENS";
+  const reply = await runAi({
+    job: info.job || "grading",
     model: MODEL,
-    messages,
-    max_completion_tokens: maxCompletionTokens,
-    response_format: { type: "json_object" },
-    ...(GRADING_REASONING_EFFORT && isReasoningModel(MODEL) ? { reasoning_effort: GRADING_REASONING_EFFORT } : {}),
+    request: (model) => ({
+      model,
+      messages,
+      max_completion_tokens: maxCompletionTokens,
+      response_format: { type: "json_object" },
+      ...(GRADING_REASONING_EFFORT && isReasoningModel(model) ? { reasoning_effort: GRADING_REASONING_EFFORT } : {}),
+    }),
+    json: true,
+    schema: info.schema,
+    effort: GRADING_REASONING_EFFORT,
+    claudeEffort: "medium",
+    timeoutMs: GRADING_TIMEOUT_MS,
+    allowFallback: info.allowFallback === true,
+    limitSetting: setting,
+    where: info.where || "grading",
+    instanceId: info.instanceId,
+    courseId: info.courseId,
+    activityId: info.activityId,
   });
 
-  if (chatHitLimit(chat)) {
-    const setting = limitInfo.setting || "GRADING_TOKENS";
-    recordAiTokenLimit({
-      setting,
-      limit: maxCompletionTokens,
-      model: MODEL,
-      where: limitInfo.where || "grading",
-      activityInstanceId: limitInfo.instanceId,
+  if (reply.hitLimit) throw new AiTokenLimitError(setting, reply.limit);
+  if (!reply.usable) {
+    console.error("❌ no usable grading reply:", {
+      model: reply.model, refused: reply.refused, empty: !reply.text, outputTokens: reply.outputTokens,
     });
-    throw new AiTokenLimitError(setting, maxCompletionTokens);
+    throw new Error(reply.refused ? "The AI declined to grade this." : "The AI returned an unusable grading response");
   }
 
-  const choice = chat.choices?.[0];
-  const raw = (choice?.message?.content ?? "").trim();
-
-  if (!raw) {
-    console.error("❌ gradeTestQuestion empty OpenAI response:", {
-      model: MODEL,
-      finishReason: choice?.finish_reason,
-      usage: chat.usage,
-    });
-    throw new Error("OpenAI returned an empty grading response");
-  }
-
-  try {
-    const parsed = JSON.parse(raw);
-    // Output tokens used, reasoning included (shown to instructors as used/limit).
-    if (parsed && typeof parsed === "object") {
-      Object.defineProperty(parsed, "_tokensUsed", { value: Number(chat.usage?.completion_tokens) || null });
-    }
-    return parsed;
-  } catch (parseErr) {
-    console.error("❌ gradeTestQuestion invalid JSON response:", {
-      model: MODEL,
-      finishReason: choice?.finish_reason,
-      raw,
-      usage: chat.usage,
-    });
-    throw parseErr;
-  }
+  const parsed = JSON.parse(reply.text);
+  // Output tokens used, reasoning included (shown to instructors as used/limit).
+  Object.defineProperty(parsed, "_tokensUsed", { value: reply.outputTokens });
+  Object.defineProperty(parsed, "_tokenLimit", { value: reply.limit });
+  return parsed;
 }
 
 // Practice mode: the score is still graded, but the feedback scaffolds like
@@ -229,12 +235,17 @@ async function gradeResponseBand({
   const obj = await requestJsonGrade([
     { name: "response_grader", role: "system", content: sys },
     { role: "user", content: user },
-  ], GRADING_TOKENS, { where: "written-answer grading", instanceId });
+  ], GRADING_TOKENS, {
+    where: "written-answer grading", instanceId,
+    job: practice ? "practice" : "grading", allowFallback: !!practice,
+    schema: replySchema({ responseScore: NUMBER, responseFeedback: TEXT }),
+  });
 
   return {
     responseScore: clampScore(obj.responseScore, maxRespPts),
     responseFeedback: obj.responseFeedback ? String(obj.responseFeedback).trim() : "",
     responseTokens: obj._tokensUsed ?? null,
+    tokenLimit: obj._tokenLimit,
   };
 }
 
@@ -312,7 +323,11 @@ async function gradeCodeRunBands({
   const obj = await requestJsonGrade([
     { name: "code_run_grader", role: "system", content: sys },
     { role: "user", content: user },
-  ], GRADING_TOKENS, { where: "code grading", instanceId });
+  ], GRADING_TOKENS, {
+    where: "code grading", instanceId,
+    job: practice ? "practice" : "grading", allowFallback: !!practice,
+    schema: replySchema({ codeScore: NUMBER, codeFeedback: TEXT, runScore: NUMBER, runFeedback: TEXT }),
+  });
 
   return {
     codeScore: clampScore(obj.codeScore, maxCodePts),
@@ -320,6 +335,7 @@ async function gradeCodeRunBands({
     runScore: clampScore(obj.runScore, maxRunPts),
     runFeedback: obj.runFeedback ? String(obj.runFeedback).trim() : "",
     codeRunTokens: obj._tokensUsed ?? null,
+    tokenLimit: obj._tokenLimit,
   };
 }
 
@@ -383,10 +399,11 @@ async function gradeTestQuestion({
 
     // The larger of the (up to two) grading calls: each has the same limit.
     const used = [codeRun.codeRunTokens, response.responseTokens].filter((n) => n != null);
-    const aiTokens = used.length ? { used: Math.max(...used), limit: GRADING_TOKENS } : null;
-    return { ...codeRun, ...response, aiTokens };
+    const { tokenLimit, ...graded } = { ...codeRun, ...response };
+    const aiTokens = used.length ? { used: Math.max(...used), limit: tokenLimit || GRADING_TOKENS } : null;
+    return { ...graded, aiTokens };
   } catch (err) {
-    console.error("❌ gradeTestQuestion OpenAI error:", err);
+    console.error("❌ gradeTestQuestion AI error:", err);
     // Say so in the feedback: a silent 0 looks like a real grade.
     const note = err?.code === "AI_TOKEN_LIMIT"
       ? `⚠ AI grading did not finish: ${err.message} Then regrade this question.`
@@ -442,6 +459,7 @@ async function practiceMultipleChoiceHint({
   selected,
   correctAnswer,
   practice = null,
+  instanceId = null,
 }) {
   const attempt = Math.max(1, Number(practice?.attemptNumber) || 1);
   const prior = (Array.isArray(practice?.priorFeedback) ? practice.priorFeedback : [])
@@ -482,7 +500,10 @@ async function practiceMultipleChoiceHint({
     const obj = await requestJsonGrade([
       { name: "practice_mc_hint", role: "system", content: sys },
       { role: "user", content: user },
-    ], PRACTICE_HINT_TOKENS, { setting: "PRACTICE_HINT_TOKENS", where: "practice hint" });
+    ], PRACTICE_HINT_TOKENS, {
+      setting: "PRACTICE_HINT_TOKENS", where: "practice hint",
+      job: "practice", allowFallback: true, instanceId, schema: replySchema({ hint: TEXT }),
+    });
     return obj?.hint ? String(obj.hint).trim() : "";
   } catch (err) {
     console.error("❌ practiceMultipleChoiceHint failed:", err?.message || err);
@@ -619,10 +640,10 @@ async function trialAnswerHttp(req, res) {
     const obj = await requestJsonGrade([
       { role: "system", content: sys },
       { role: "user", content: user },
-    ], limit, { setting: "TRIAL_ANSWER_TOKENS", where: "trial run answer" });
+    ], limit, { setting: "TRIAL_ANSWER_TOKENS", where: "trial run answer", job: "trial", allowFallback: true });
 
     const editable = new Set(files.filter((f) => !f.readonly).map((f) => f.name));
-    const aiTokens = { used: obj?._tokensUsed ?? null, limit };
+    const aiTokens = { used: obj?._tokensUsed ?? null, limit: obj?._tokenLimit ?? limit };
     if (nearMiss) {
       return res.json({
         mistake: typeof obj?.mistake === "string" ? obj.mistake : "",
@@ -678,7 +699,10 @@ async function trialJudgeHttp(req, res) {
     const obj = await requestJsonGrade([
       { role: "system", content: sys },
       { role: "user", content: user },
-    ], TRIAL_ANSWER_TOKENS, { setting: "TRIAL_ANSWER_TOKENS", where: "trial run feedback check" });
+    ], TRIAL_ANSWER_TOKENS, {
+      setting: "TRIAL_ANSWER_TOKENS", where: "trial run feedback check", job: "trial", allowFallback: true,
+      schema: replySchema({ pointsAtMistake: { type: "boolean" }, revealsAnswer: { type: "boolean" }, reason: TEXT }),
+    });
     return res.json({
       pointsAtMistake: obj?.pointsAtMistake === true,
       revealsAnswer: obj?.revealsAnswer === true,

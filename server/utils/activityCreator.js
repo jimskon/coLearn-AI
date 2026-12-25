@@ -1,15 +1,18 @@
 const fs = require('node:fs');
 const path = require('node:path');
-const OpenAI = require('openai');
 require('dotenv').config();
-const { envTokens, getAiModels, isReasoningModel, envReasoningEffort } = require('./runtimeFeatures');
-const { recordAiTokenLimit, responseHitLimit } = require('./auditLogger');
+const {
+  envTokens, getAiModels, modelProvider, isModelUsable, isReasoningModel, envReasoningEffort,
+} = require('./runtimeFeatures');
+const { runAi } = require('../ai/client');
 
 // Creator reasoning effort (server/.env; see README, "AI models"). Blank = model default.
 const CREATOR_REASONING_EFFORT = envReasoningEffort('CREATOR_REASONING_EFFORT');
 const CREATOR_TEMPLATE_PATH = path.join(__dirname, '..', 'templates', 'activity_creator_template.txt');
 const MARKUP_HOUSE_STYLE_PATH = path.join(__dirname, '..', 'templates', 'activity_markup_house_style.txt');
-const DEFAULT_CREATOR_OPENAI_TIMEOUT_MS = 45000;
+const DEFAULT_CREATOR_TIMEOUT_MS = Object.freeze({ openai: 45000, anthropic: 150000 });
+// Room for a whole draft plus Claude's thinking.
+const CREATOR_CLAUDE_MIN_TOKENS = 8000;
 const CREATOR_HOUSE_STYLE_SUMMARY = [
   'Markup rules:',
   '- Start with \\title{...}, \\mode{...}, \\language{...}, \\studentlevel{...}, \\activitycontext{...}, and \\retries{n}.',
@@ -1041,28 +1044,15 @@ function normalizeGeneratedDraft(text, fallbackInput) {
   };
 }
 
-function getCreatorOpenAiTimeoutMs() {
-  const parsed = Number(process.env.CREATOR_OPENAI_TIMEOUT_MS || DEFAULT_CREATOR_OPENAI_TIMEOUT_MS);
-  return Number.isFinite(parsed) && parsed >= 1000 ? parsed : DEFAULT_CREATOR_OPENAI_TIMEOUT_MS;
+// CREATOR_OPENAI_TIMEOUT_MS, when set, applies to either provider.
+function creatorTimeoutMs(model) {
+  const parsed = Number(process.env.CREATOR_OPENAI_TIMEOUT_MS);
+  return Number.isFinite(parsed) && parsed >= 1000 ? parsed : DEFAULT_CREATOR_TIMEOUT_MS[modelProvider(model)];
 }
 
-async function withTimeout(promise, timeoutMs, label) {
-  let timer = null;
-  try {
-    return await Promise.race([
-      promise,
-      new Promise((_, reject) => {
-        timer = setTimeout(() => {
-          reject(new Error(`${label} timed out after ${timeoutMs}ms`));
-        }, timeoutMs);
-      }),
-    ]);
-  } finally {
-    if (timer) clearTimeout(timer);
-  }
-}
+const canReachModel = (model) => isModelUsable(model) || isModelUsable(getAiModels().fallback);
 
-async function generateWithOpenAI({
+async function generateWithAi({
   title,
   mode,
   durationMinutes,
@@ -1076,13 +1066,11 @@ async function generateWithOpenAI({
   classDescription,
   activityDescription,
 }) {
-  const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
   const normalizedTimedSections = normalizeTimedSections(timedSections);
   const normalizedMode = String(mode || 'group').trim().toLowerCase();
   const isTestMode = normalizedMode === 'test';
   const isAssignmentMode = normalizedMode === 'assignment';
   const isSectionlessMode = isTestMode || isAssignmentMode;
-  const timeoutMs = getCreatorOpenAiTimeoutMs();
 
   const system = buildActivityGenerationInstructions(normalizedMode);
 
@@ -1108,31 +1096,32 @@ async function generateWithOpenAI({
     'Write a useful first-pass activity draft now.',
   ].join('\n\n');
 
-  const request = {
+  // A draft that reached the limit is cut off; the creator sees what came back.
+  const reply = await runAi({
+    job: 'create',
+    api: 'responses',
     model: selectedModel,
-    instructions: system,
-    input: user,
-    text: { format: { type: 'text' } },
-    max_output_tokens: envTokens('CREATOR_DRAFT_TOKENS', 3500),
-  };
+    request: (model) => ({
+      model,
+      instructions: system,
+      input: user,
+      text: { format: { type: 'text' } },
+      max_output_tokens: envTokens('CREATOR_DRAFT_TOKENS', 3500),
+      ...creatorSampling(model, 0.7),
+    }),
+    effort: CREATOR_REASONING_EFFORT,
+    claudeEffort: 'medium',
+    claudeMinTokens: CREATOR_CLAUDE_MIN_TOKENS,
+    timeoutMs: creatorTimeoutMs,
+    limitSetting: 'CREATOR_DRAFT_TOKENS',
+    where: 'activity creator draft',
+  });
+  return reply.text;
+}
 
-  if (!isReasoningModel(selectedModel)) {
-    request.temperature = 0.7;
-  } else if (CREATOR_REASONING_EFFORT) {
-    request.reasoning = { effort: CREATOR_REASONING_EFFORT };
-  }
-
-  const response = await withTimeout(
-    openai.responses.create(request),
-    timeoutMs,
-    'Creator draft generation'
-  );
-  if (responseHitLimit(response)) {
-    // The draft is cut off; the creator sees what came back, and this is logged.
-    recordAiTokenLimit({ setting: 'CREATOR_DRAFT_TOKENS', limit: request.max_output_tokens, model: selectedModel, where: 'activity creator draft' });
-  }
-  const raw = response.output_text || '';
-  return raw;
+function creatorSampling(model, temperature) {
+  if (!isReasoningModel(model)) return { temperature };
+  return CREATOR_REASONING_EFFORT ? { reasoning: { effort: CREATOR_REASONING_EFFORT } } : {};
 }
 
 function normalizeQuestionMarkup(text) {
@@ -1216,11 +1205,7 @@ function buildQuestionRevisionInstructions() {
   ].join('\n');
 }
 
-function isOutputTokenTruncation(response) {
-  return response?.status === 'incomplete' && response?.incomplete_details?.reason === 'max_output_tokens';
-}
-
-async function reviseQuestionWithOpenAI({
+async function reviseQuestionWithAi({
   questionMarkup,
   revisionRequest,
   selectedModel,
@@ -1230,8 +1215,6 @@ async function reviseQuestionWithOpenAI({
   classDescription,
   groupTitle,
 }) {
-  const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
-  const timeoutMs = getCreatorOpenAiTimeoutMs();
   const system = buildQuestionRevisionInstructions();
   const user = [
     `Activity title: ${title || 'Untitled activity'}`,
@@ -1243,37 +1226,36 @@ async function reviseQuestionWithOpenAI({
     'Current question markup:',
     questionMarkup,
   ].join('\n\n');
-  const request = {
+  const limit = envTokens('CREATOR_REVISION_TOKENS', 3200);
+  const ask = (times) => runAi({
+    job: 'revise',
+    api: 'responses',
     model: selectedModel,
-    instructions: system,
-    input: user,
-    text: { format: buildQuestionRevisionResponseFormat() },
-    max_output_tokens: envTokens('CREATOR_REVISION_TOKENS', 3200),
-  };
-  if (!isReasoningModel(selectedModel)) request.temperature = 0.35;
-  else if (CREATOR_REASONING_EFFORT) request.reasoning = { effort: CREATOR_REASONING_EFFORT };
-  const createResponse = (maxOutputTokens) => withTimeout(
-    openai.responses.create({ ...request, max_output_tokens: maxOutputTokens }),
-    timeoutMs,
-    'Creator question revision'
-  );
+    request: (model) => ({
+      model,
+      instructions: system,
+      input: user,
+      text: { format: buildQuestionRevisionResponseFormat() },
+      max_output_tokens: limit * times,
+      ...creatorSampling(model, 0.35),
+    }),
+    effort: CREATOR_REASONING_EFFORT,
+    claudeEffort: 'medium',
+    claudeMinTokens: CREATOR_CLAUDE_MIN_TOKENS * times,
+    timeoutMs: creatorTimeoutMs,
+    // Logged only when the second, doubled try is cut off too.
+    limitSetting: times > 1 ? 'CREATOR_REVISION_TOKENS' : null,
+    where: 'activity creator question revision',
+  });
 
-  let response = await createResponse(request.max_output_tokens);
-  if (isOutputTokenTruncation(response)) {
-    response = await createResponse(request.max_output_tokens * 2);
+  let reply = await ask(1);
+  if (reply.hitLimit) reply = await ask(2);
+  if (reply.hitLimit) {
+    throw new Error(`Question revision ran out of output tokens even at double CREATOR_REVISION_TOKENS (${reply.limit}). Raise CREATOR_REVISION_TOKENS in server/.env.`);
   }
-  if (response?.status === 'incomplete') {
-    const reason = response?.incomplete_details?.reason || 'unknown reason';
-    if (responseHitLimit(response)) {
-      recordAiTokenLimit({ setting: 'CREATOR_REVISION_TOKENS', limit: request.max_output_tokens * 2, model: selectedModel, where: 'activity creator question revision' });
-      throw new Error(`Question revision ran out of output tokens even at double CREATOR_REVISION_TOKENS (${request.max_output_tokens * 2}). Raise CREATOR_REVISION_TOKENS in server/.env.`);
-    }
-    throw new Error(`Question revision output was incomplete after retry (${reason}).`);
-  }
-
-  const output = String(response?.output_text || '').trim();
-  if (!output) throw new Error('Question revision returned an empty response.');
-  return output;
+  if (reply.refused) throw new Error('The AI declined to revise this question.');
+  if (!reply.text) throw new Error('Question revision returned an empty response.');
+  return reply.text;
 }
 
 async function generateActivityDraft(input) {
@@ -1291,18 +1273,17 @@ async function generateActivityDraft(input) {
     activityDescription: input.activityDescription,
   };
 
-  const apiKey = process.env.OPENAI_API_KEY;
-  if (!apiKey || apiKey === 'test-key') {
+  if (!canReachModel(input.selectedModel)) {
     return {
       text: renderFallbackTemplate(fallbackInput),
       generation_status: 'fallback',
-      generation_error: 'OPENAI_API_KEY is not configured for live generation.',
+      generation_error: 'No AI API key is configured for live generation.',
       raw_model_output: null,
     };
   }
 
   try {
-    const generated = await generateWithOpenAI(fallbackInput);
+    const generated = await generateWithAi(fallbackInput);
     const normalized = normalizeGeneratedDraft(generated, fallbackInput);
     if (normalized.usedFallback) {
       console.warn('[activityCreator] Falling back after validation failure.');
@@ -1338,23 +1319,23 @@ async function reviseQuestionDraft(input) {
     };
   }
 
-  const apiKey = process.env.OPENAI_API_KEY;
-  if (!apiKey || apiKey === 'test-key') {
+  const selectedModel = input.selectedModel || getAiModels().creator[0];
+  if (!canReachModel(selectedModel)) {
     return {
       proposedQuestionMarkup: questionMarkup,
       summary: [],
-      warnings: ['OPENAI_API_KEY is not configured for live revision. The current question was returned unchanged.'],
+      warnings: ['No AI API key is configured for live revision. The current question was returned unchanged.'],
       generation_status: 'fallback',
-      generation_error: 'OPENAI_API_KEY is not configured for live revision.',
+      generation_error: 'No AI API key is configured for live revision.',
       raw_model_output: null,
     };
   }
 
   try {
-    const raw = await reviseQuestionWithOpenAI({
+    const raw = await reviseQuestionWithAi({
       questionMarkup,
       revisionRequest,
-      selectedModel: input.selectedModel || getAiModels().creator[0],
+      selectedModel,
       title: input.title,
       classLevel: input.classLevel,
       classTopicDomain: input.classTopicDomain,
@@ -1400,7 +1381,6 @@ module.exports = {
   buildActivityGenerationInstructions,
   buildQuestionRevisionInstructions,
   buildQuestionRevisionResponseFormat,
-  isOutputTokenTruncation,
   parseQuestionRevisionOutput,
   normalizeQuestionMarkup,
   renderFallbackTemplate,

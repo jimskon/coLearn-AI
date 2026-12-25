@@ -249,6 +249,7 @@ test('requirements-only response evaluation rejects plainly off-prompt text befo
 });
 
 test('dry-run response evaluation skips persistent retry bookkeeping', async () => {
+  const mock = mockGrader({ decision: 'revise', feedback: 'What text appears on the screen?', revision_requirement: 'State the output.' });
   const response = await postJson('/api/ai/evaluate-response', {
     questionText: 'What does this program print?',
     studentAnswer: 'not sure',
@@ -261,7 +262,7 @@ test('dry-run response evaluation skips persistent retry bookkeeping', async () 
     retriesRequired: 2,
     submissionString: 'not sure',
     dryRun: true,
-  });
+  }).finally(mock.restore);
 
   assert.equal(response.status, 200);
   assert.equal(response.body.accepted, false);
@@ -269,6 +270,42 @@ test('dry-run response evaluation skips persistent retry bookkeeping', async () 
   assert.equal(response.body.retryCount, 0);
   assert.equal(response.body.retriesRequired, 2);
   assert.equal(typeof response.body.feedback, 'string');
+});
+
+test('when the AI fails, the group is told so, may continue, and loses no attempt', async () => {
+  const originalCreate = __testHooks.openai.chat.completions.create;
+  __testHooks.openai.chat.completions.create = async () => { throw new Error('service down'); };
+  try {
+    const written = await postJson('/api/ai/evaluate-response', {
+      questionText: 'What does this program print?',
+      studentAnswer: 'It prints hello.',
+      instanceId: 0,
+      groupNum: 1,
+      answeredByUserId: 15,
+      retriesRequired: 2,
+      submissionString: 'It prints hello.',
+    });
+    const code = await postJson('/api/ai/evaluate-code', {
+      questionText: 'Print hello.',
+      studentCode: 'print("hello")',
+      codeVersion: '1a',
+      lang: 'python',
+      instanceId: 0,
+      groupNum: 1,
+      answeredByUserId: 15,
+      retriesRequired: 2,
+      submissionString: 'print("hello")',
+    });
+    for (const { status, body } of [written, code]) {
+      assert.equal(status, 200);
+      assert.equal(body.accepted, false);
+      assert.equal(body.canContinue, true);
+      assert.match(body.feedback, /temporarily unavailable/);
+      assert.equal(body.retryCount, null); // not counted as an attempt
+    }
+  } finally {
+    __testHooks.openai.chat.completions.create = originalCreate;
+  }
 });
 
 test('a revise decision retains feedback when the author uses feedbackprompt none', async () => {

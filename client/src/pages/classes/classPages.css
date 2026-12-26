@@ -115,7 +115,7 @@ a.cp-list-row:hover { background: #fafbfc; }
 .cp-btn-main { border-color: var(--cp-brand); background: var(--cp-brand); color: #fff; font-size: 15px; }
 .cp-btn-main:hover:not(:disabled) { border-color: var(--cp-brand-dark); background: var(--cp-brand-dark); color: #fff; }
 .cp-btn-icon { width: 44px; padding: 0; flex: none; }
-.cp-btn-icon::after { display: none; }
+.cp-page .cp-btn-icon::after { display: none; }
 .cp-page :is(a, button, select, input):focus-visible { outline: 3px solid #7cc4bc; outline-offset: 1px; }
 
 .cp-embedded { flex: 1 1 100%; min-width: 0; background: #fff; border: 1px solid var(--cp-line); border-radius: 12px; padding: 4px 8px 20px; }
@@ -131,5 +131,7 @@ a.cp-list-row:hover { background: #fafbfc; }
   .cp-side .cp-label { flex: 1 1 100%; }
   .cp-card-actions { flex: 1 1 100%; padding-top: 0; }
   .cp-user-name { display: none; }
+  .cp-switcher { order: 1; flex: 1 1 60%; }
+  .cp-bar .cp-role { order: 1; }
   .cp-wide { padding-left: 16px; padding-right: 16px; }
 }

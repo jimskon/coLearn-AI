@@ -83,13 +83,10 @@ export default function NavBar({ bgColor = "dark", fixed = false, statusText = "
                     as={Link}
                     to={last ? `/classes/${last.id}` : '/classes'}
                     className="px-2 text-truncate"
-                    style={{ maxWidth: 240 }}
+                    style={{ maxWidth: 180 }}
                     title={last ? `Back to ${last.name}` : undefined}
                   >
                     {last ? `‹ ${last.name}` : 'Classes'}
-                  </Nav.Link>
-                  <Nav.Link as={Link} to="/dashboard" className="px-2">
-                    Dashboard
                   </Nav.Link>
                   {["root", "creator", "instructor"].includes(user.role) && !isDemoSession && (
                     <Nav.Link as={Link} to="/manage-courses" className="px-2">

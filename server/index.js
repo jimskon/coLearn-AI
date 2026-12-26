@@ -104,6 +104,7 @@ app.use('/api/ai', (req, res, next) => {
   console.log('*** HIT /api/ai ***', req.method, req.originalUrl, 'pid=', process.pid);
   next();
 });
+app.use('/api/ai', require('./ai/outdatedPage').outdatedPage);
 app.use('/api/ai', aiRoutes);
 app.post('/api/ai/trial-answer', require('./ai/grading').trialAnswerHttp);
 app.post('/api/ai/trial-judge', require('./ai/grading').trialJudgeHttp);

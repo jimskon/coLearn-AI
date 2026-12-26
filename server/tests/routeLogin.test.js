@@ -17,6 +17,7 @@ const OPEN_ROUTES = new Set([
   'GET /api/classes/', // sign-up and demo pages; also a deployment health check
   'POST /api/demo/:demoCode/info-request',
   'GET /api/runtime/config',
+  'GET /api/runtime/version',
 ]);
 const OPEN_ROUTERS = new Set(['/api/auth']);
 

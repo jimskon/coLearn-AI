@@ -308,7 +308,9 @@ prepare() {
   fi
 
   step "Building the client"
-  ( cd "$RUN/src/client" && npm ci --no-audit --no-fund --loglevel=error && npm run -s build ) > "$RUN/build.txt" 2>&1 \
+  # The exported copy has no Git data, so tell the build what the page should show.
+  ( export APP_GIT_COMMIT="$TO_COMMIT" APP_GIT_BRANCH="$TO_BRANCH"
+    cd "$RUN/src/client" && npm ci --no-audit --no-fund --loglevel=error && npm run -s build ) > "$RUN/build.txt" 2>&1 \
     || { tail -n 40 "$RUN/build.txt"; die "client build failed; full output in $RUN/build.txt"; }
   [[ -f "$RUN/src/client/dist/index.html" ]] || die "the client build made no index.html"
   rm -rf "$RUN/src/client/node_modules"

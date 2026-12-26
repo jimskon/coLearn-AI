@@ -6,6 +6,7 @@ import RegisterPage from '../pages/RegisterPage';
 import DashboardPage from '../pages/DashboardPage';
 import NavBar from '../components/NavBar';
 import AppFooter from '../components/AppFooter';
+import NewVersion from '../components/NewVersion';
 import { UserProvider, useUser } from '../context/UserContext';
 import ManageActivitiesPage from '../pages/ManageActivitiesPage';
 import ManageClassesPage from '../pages/ManageClassesPage';
@@ -84,6 +85,7 @@ function AppRoutes() {
         groupMembers={isRunActivityPage ? groupMembers : []}
         activeStudentId={isRunActivityPage ? activeStudentId : null}
       />
+      <NewVersion />
 
       <Routes>
         <Route path="/" element={<LoginPage />} />

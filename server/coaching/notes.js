@@ -93,7 +93,7 @@ review: if every main idea is present and nothing is wrong, null. Otherwise 2 to
 function questionPart(question, earlier) {
   const lines = [`### Question ${question.qid}`, stripHtml(question.questionText)];
   const add = (title, text) => { if (String(text || '').trim()) lines.push(`${title}:\n${String(text).trim()}`); };
-  add('Code in the question', question.codeContext);
+  if (!question.codeChanged) add('Code in the question', question.codeContext);
   add("Author's guidance", stripHtml(question.guidance || ''));
   add("Author's sample answer", stripHtml(question.sample || ''));
   if (question.responseMode === 'questions') {
@@ -110,6 +110,9 @@ function questionPart(question, earlier) {
     if (files) lines.push(files);
   } else {
     add('Output the group saw', question.output);
+    if (question.codeChanged) {
+      add("Code the group wrote or changed for this question (part of its answer; ideas shown here are present)", question.codeContext);
+    }
     lines.push(`The group's answer:\n<answer>\n${question.answer}\n</answer>`);
   }
   return lines.join('\n\n');

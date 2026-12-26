@@ -393,6 +393,7 @@ export default function TrialRunModal({ show, onHide, sourceText = '', features 
         answer: (isText ? answer.responseText : answer.code) || '',
         output,
         codeContext: isText ? (answer.code || (q.codeBlocks || []).map((b) => b.content).filter(Boolean).join('\n\n')) : '',
+        codeChanged: isText && !!answer.code,
         files: isText ? [] : supportingFiles.filter((f) => f.content.trim()),
       })],
       ...authorSettings({ ...ctx.headers, meta }),

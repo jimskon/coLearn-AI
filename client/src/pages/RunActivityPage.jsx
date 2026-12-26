@@ -1799,6 +1799,7 @@ export default function RunActivityPage({
     return {
       kind: 'text', answer, output,
       codeContext: cells.map((cell) => cell.code).filter(Boolean).join('\n\n'),
+      codeChanged: cells.some(({ code, template }) => normalizeCode(code) !== normalizeCode(template || '')),
       missing: answer ? null : 'Unanswered: enter a response before submitting.',
     };
   }

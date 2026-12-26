@@ -44,6 +44,7 @@ function readSubmission(req, res) {
     answer: str(q?.answer),
     output: str(q?.output, 8000),
     codeContext: str(q?.codeContext),
+    codeChanged: q?.codeChanged === true,
     sample: str(q?.sample, 8000),
     guidance: str(q?.guidance, 8000),
     responseMode: str(q?.responseMode, 40),

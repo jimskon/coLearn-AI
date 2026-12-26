@@ -5,6 +5,8 @@ const assert = require('node:assert/strict');
 const { plannedSeconds, extraSeconds, stageOf, tickSeconds } = require('../coaching/clock');
 const { chooseReply, strengthOf, isQuickSmallChange, changedShare } = require('../coaching/rules');
 
+const { buildMessages } = require('../coaching/notes');
+
 const idea = (status, main = true) => ({ idea: `an idea that is ${status}`, main, status });
 const notes = (ideas, extra = {}) => ({
   questions: [{ qid: '1a', effort: 'real', ideas }],
@@ -109,4 +111,14 @@ test('what counts as a quick small change', () => {
   assert.equal(isQuickSmallChange({ before, after: `${before} because Python counts from zero`, secondsSince: 10 }), false);
   assert.equal(isQuickSmallChange({ before: null, after: before, secondsSince: null }), false);
   assert.equal(changedShare('Same  text', 'same text'), 0);
+});
+
+test('code beside a text answer is shown as the group\'s own only when they changed it', () => {
+  const ask = (codeChanged) => buildMessages({
+    questions: [{ qid: '1a', kind: 'text', questionText: 'Write it, then explain.', answer: 'an error', codeContext: 'x[4] = 1', codeChanged }],
+    language: 'English', purpose: 'early',
+  })[1].content;
+  assert.match(ask(true), /Code the group wrote or changed[^\n]*\nx\[4\] = 1/);
+  assert.doesNotMatch(ask(true), /Code in the question/);
+  assert.match(ask(false), /Code in the question:\nx\[4\] = 1/);
 });

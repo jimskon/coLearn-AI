@@ -76,7 +76,7 @@ export function authorSettings(activity) {
 }
 
 /** What the server needs to know about one question. */
-export function questionForCheck(block, { qid, questionText, kind, answer, output = '', codeContext = '', files = [] }) {
+export function questionForCheck(block, { qid, questionText, kind, answer, output = '', codeContext = '', codeChanged = false, files = [] }) {
   return {
     qid,
     kind,
@@ -84,6 +84,7 @@ export function questionForCheck(block, { qid, questionText, kind, answer, outpu
     answer,
     output,
     codeContext,
+    codeChanged, // the code beside a text answer is the group's own work
     files,
     sample: block.samples?.[0] || '',
     guidance: [block.feedback?.[0], block.followups?.[0]].filter(Boolean).join('\n'),

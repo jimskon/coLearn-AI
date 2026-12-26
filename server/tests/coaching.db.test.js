@@ -203,6 +203,16 @@ test('a fast strong answer gets a question for somebody else, once, and no secon
   assert.equal(calls, before);
 });
 
+test('changing only the code beside a text answer counts as a change', async () => {
+  notes = noted('present');
+  const run = await newRun();
+  const question = { qid: '1a', kind: 'text', questionText: 'Write it, then explain.', answer: 'an error', codeChanged: true };
+  await check(run, { questions: [{ ...question, codeContext: 'x[4] = 1' }] });
+  const before = calls;
+  await check(run, { questions: [{ ...question, codeContext: 'x[3] = 1' }] });
+  assert.equal(calls, before + 1);
+});
+
 test('a well reasoned answer is praised on the way out, unless praise is off', async () => {
   notes = noted('present', { well_reasoned: true });
   for (const [activityAiMode, kind] of [['positive', 'praise'], ['no-positive', undefined]]) {

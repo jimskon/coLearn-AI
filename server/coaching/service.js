@@ -130,7 +130,9 @@ function wantsPraise({ activityAiMode, questions }) {
  * checks: { answers, notes, secondsSince, followUpAsked, lastReply }.
  */
 async function decide(input, { stage, trigger, usedShare, before }) {
-  const answers = Object.fromEntries(input.questions.map((q) => [q.qid, q.answer]));
+  const answers = Object.fromEntries(input.questions.map((q) =>
+    // Code written beside a text answer is part of the work: changing only that is a change.
+    [q.qid, q.codeChanged ? `${q.answer}\n${q.codeContext}` : q.answer]));
   const flat = (map) => (map ? input.questions.map((q) => map[q.qid] ?? '').join('\n') : null);
   const unchanged = before.answers != null && flat(before.answers) === flat(answers);
   const leaving = trigger !== 'check';

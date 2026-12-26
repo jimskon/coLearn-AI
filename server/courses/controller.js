@@ -1,7 +1,7 @@
 // /courses/controller.js
 const bcrypt = require("bcrypt");
 const db = require("../db");
-const { inferActivityTypeFromActivity, inferAuthoredModeFromActivity } = require('../utils/activityType');
+const { inferActivityTypeFromActivity, inferAuthoredModeFromActivity, inferTypesForList } = require('../utils/activityType');
 const { ensureDemoModeSchema } = require('../utils/demoModeSchema');
 const { ensureEndedAtSchema } = require('../utils/instanceEnded');
 
@@ -395,8 +395,7 @@ async function listCourseActivities(courseId, user) {
   );
 
   const activities = await Promise.all(rows.map(async (row) => {
-    const activityType = await inferActivityTypeFromActivity(row);
-    const authoredMode = await inferAuthoredModeFromActivity(row);
+    const { activityType, authoredMode } = await inferTypesForList(row);
     const isTest = activityType === 'test';
     const is_test = row.is_test; // 1 / 0 / null
     const status = (row.progress_status || '').toLowerCase();

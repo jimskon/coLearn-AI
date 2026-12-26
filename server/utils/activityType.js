@@ -99,6 +99,46 @@ async function inferAuthoredModeFromActivity(activity) {
   }
 }
 
+// Class pages list many activities, often for a whole class at the same moment,
+// and Google allows only so many document reads a minute. For lists, each Google
+// Doc is therefore read once and its type remembered for a few minutes; if Google
+// refuses, the last known type stands. Decisions about one activity, such as
+// starting a test, still read the document itself.
+const LIST_TYPE_MS = 5 * 60 * 1000;
+const LIST_RETRY_MS = 60 * 1000;
+const listTypes = new Map(); // document URL -> { types, until, loading }
+
+async function inferTypesForList(activity, { load = loadActivitySourceLines, now = Date.now } = {}) {
+  const fallbackIsTest = Number(activity?.is_test) === 1;
+  const typesOf = (lines) => ({
+    activityType: inferActivityTypeFromLines(lines, { fallbackIsTest }),
+    authoredMode: inferAuthoredModeFromLines(lines, { fallbackIsTest }),
+  });
+  const isLocal = String(activity?.source_type || 'remote').toLowerCase() === 'local' && activity?.content_text;
+  if (isLocal || !activity?.sheet_url) return typesOf(await load(activity));
+
+  const key = activity.sheet_url;
+  const known = listTypes.get(key) || {};
+  if (known.until > now()) return known.types;
+  if (!known.loading) {
+    known.loading = (async () => {
+      try {
+        known.types = typesOf(await load(activity));
+        known.until = now() + LIST_TYPE_MS;
+      } catch (err) {
+        console.warn('[activityType] Listing with the last known type:', err.message);
+        known.types = known.types || typesOf([]);
+        known.until = now() + LIST_RETRY_MS;
+      } finally {
+        known.loading = null;
+      }
+      return known.types;
+    })();
+    listTypes.set(key, known);
+  }
+  return known.loading;
+}
+
 module.exports = {
   normalizeActivityType,
   inferActivityTypeFromLines,
@@ -106,4 +146,5 @@ module.exports = {
   fetchActivityLinesFromDocUrl,
   inferActivityTypeFromActivity,
   inferAuthoredModeFromActivity,
+  inferTypesForList,
 };

@@ -653,7 +653,6 @@ test('creator draft route creates a test draft without section requirements', as
         major_sections: [],
         use_timed_sections: false,
         timed_sections: [],
-        retries_required: 0,
         createdBy: creatorId,
       },
     });
@@ -664,7 +663,6 @@ test('creator draft route creates a test draft without section requirements', as
     assert.deepEqual(create.body.major_sections, []);
     assert.equal(create.body.use_timed_sections, false);
     assert.deepEqual(create.body.timed_sections, []);
-    assert.equal(create.body.retries_required, 0);
     assert.deepEqual(capturedInput?.majorSections, []);
     assert.deepEqual(capturedInput?.timedSections, []);
     assert.match(create.body.content_text, /\\mode\{test\}/);
@@ -722,7 +720,6 @@ test('creator draft route creates an assignment draft without section requiremen
         major_sections: [],
         use_timed_sections: false,
         timed_sections: [],
-        retries_required: 2,
         language: 'Swedish',
         createdBy: creatorId,
       },
@@ -734,7 +731,6 @@ test('creator draft route creates an assignment draft without section requiremen
     assert.deepEqual(create.body.major_sections, []);
     assert.equal(create.body.use_timed_sections, false);
     assert.deepEqual(create.body.timed_sections, []);
-    assert.equal(create.body.retries_required, 2);
     assert.equal(create.body.language, 'Swedish');
     assert.deepEqual(capturedInput?.majorSections, []);
     assert.deepEqual(capturedInput?.timedSections, []);

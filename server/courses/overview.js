@@ -2,6 +2,7 @@
 const db = require('../db');
 const { listCourseActivities } = require('./controller');
 const { isStaff } = require('../middleware/access');
+const { filterAccessibleCourses } = require('../research/access');
 const { ensureDemoModeSchema } = require('../utils/demoModeSchema');
 
 // Work that was handed in and is not yet marked as reviewed. Only tests and
@@ -138,9 +139,12 @@ async function getCourseOverview(req, res) {
     const activities = await listCourseActivities(courseId, user);
     const staff = isStaff(user);
     const extra = staff ? await staffCounts(courseId) : await studentRuns(courseId, user.id);
+    const course = courseSummary(row, user);
+    // Staff who only joined the class can open it, but not its research.
+    if (staff) course.can_research = (await filterAccessibleCourses(db, user, [courseId])).length > 0;
 
     res.json({
-      course: courseSummary(row, user),
+      course,
       activities: activities.map((a) => ({
         activity_id: a.activity_id,
         title: a.title,

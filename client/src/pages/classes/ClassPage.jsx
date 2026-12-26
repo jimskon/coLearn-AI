@@ -43,7 +43,7 @@ const send = (method, body) => ({
   body: JSON.stringify(body || {}),
 });
 
-function Results({ courseId, part }) {
+function Results({ courseId, part, canResearch }) {
   const chosen = RESULTS.find((r) => r.id === part) || RESULTS[0];
   return (
     <>
@@ -58,6 +58,9 @@ function Results({ courseId, part }) {
             {r.label}
           </Link>
         ))}
+        {canResearch && (
+          <Link to={`/research?courses=${courseId}`} className="cp-btn" title="Research statistics for this class">Research</Link>
+        )}
       </nav>
       <div className="cp-embedded"><chosen.Page key={chosen.id} embedded /></div>
     </>
@@ -170,7 +173,7 @@ export default function ClassPage() {
   const content = () => {
     if (!staff) return <StudentClass course={course} activities={current.activities} tab={tab} onOpen={open} busyId={busyId} />;
     if (tab === 'people') return <div className="cp-embedded"><ManageCourseStudentsPage key={courseId} embedded /></div>;
-    if (tab === 'results') return <Results key={courseId} courseId={courseId} part={part} />;
+    if (tab === 'results') return <Results key={courseId} courseId={courseId} part={part} canResearch={course.can_research} />;
     if (tab === 'settings') return <ClassSettings key={courseId} course={course} onSaved={load} />;
     return (
       <StaffClass

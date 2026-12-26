@@ -338,10 +338,11 @@ async function addRun(courseId, activityId, groupNumber, students, fields = {}) 
 test('the class pages show staff the counts and students only their own work', async () => {
   const instructor = await createUser('instructor');
   const outsider = await createUser('student');
+  const colleague = await createUser('instructor');
   const [ana, ben] = [await createUser('student'), await createUser('student')];
   const classId = await createClassRecord();
   const courseId = await createCourse({ instructor, classId });
-  for (const s of [ana, ben]) {
+  for (const s of [ana, ben, colleague]) {
     await db.query('INSERT INTO course_enrollments (course_id, student_id) VALUES (?, ?)', [courseId, s.id]);
   }
 
@@ -370,6 +371,10 @@ test('the class pages show staff the counts and students only their own work', a
 
   const staff = await requestJson(instructor, `/api/courses/${courseId}/overview`);
   assert.equal(staff.status, 200);
+  assert.equal(staff.body.course.can_research, true);
+  const joined = await requestJson(colleague, `/api/courses/${courseId}/overview`);
+  assert.equal(joined.body.course.my_role, 'instructor');
+  assert.equal(joined.body.course.can_research, false, 'research stays with the people who own the class');
   const staffRow = (id) => staff.body.activities.find((a) => a.activity_id === id);
   assert.equal(staff.body.activities.length, 5);
   assert.equal(staffRow(group).counts.runs, 1);
@@ -390,6 +395,7 @@ test('the class pages show staff the counts and students only their own work', a
 
   const anaView = await requestJson(ana, `/api/courses/${courseId}/overview`);
   assert.deepEqual(anaView.body.activities.map((a) => a.title), ['Loops', 'Quiz', 'Practice']);
+  assert.ok(!('can_research' in anaView.body.course));
   const loops = anaView.body.activities[0];
   assert.equal(loops.instance_id, groupRun);
   assert.equal(loops.student_status, 'in_progress');

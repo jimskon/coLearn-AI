@@ -349,7 +349,7 @@ function PreambleCard({ preamble, locked, onEdit }) {
         <div><strong>Mode:</strong> {preamble.mode || 'group'}</div>
         <div><strong>Retries:</strong> {preamble.retries || <em>default</em>}</div>
         <div><strong>Language:</strong> {preamble.language || <em>English</em>}</div>
-        <div><strong>AI mode:</strong> {preamble.aiMode || 'no-positive'}</div>
+        <div><strong>AI mode:</strong> {preamble.aiMode || 'positive'}</div>
         {preamble.studentLevel && <div><strong>Level:</strong> {preamble.studentLevel}</div>}
       </Card.Body>
     </Card>
@@ -545,9 +545,9 @@ function PreambleForm({ values, set }) {
       <Col md={4}>
         <Form.Group>
           <Form.Label>AI Mode</Form.Label>
-          <Form.Select value={values.aiMode || 'no-positive'} onChange={(e) => set('aiMode', e.target.value)}>
-            <option value="no-positive">no-positive (default)</option>
-            <option value="positive">positive</option>
+          <Form.Select value={values.aiMode || 'positive'} onChange={(e) => set('aiMode', e.target.value)}>
+            <option value="positive">positive (default)</option>
+            <option value="no-positive">no-positive</option>
             <option value="positive, brief">positive + brief</option>
             <option value="lenient">lenient</option>
           </Form.Select>

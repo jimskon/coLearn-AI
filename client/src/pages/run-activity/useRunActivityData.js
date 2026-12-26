@@ -245,7 +245,8 @@ export default function useRunActivityData({
             if (dirtyTextQidsRef.current.has(qid)) continue;
 
             const text = (entry?.response || '').trim();
-            if (!text) continue;
+            // "group": the reply to the whole question group, shown in its own box.
+            if (!text || answersData?.[`${qid}AF`]?.response === 'group') continue;
 
             // Restore the accepted/needs-revision colour along with the text.
             //

@@ -902,7 +902,7 @@ export function parseSheetToBlocks(lines, options = {}) {
     // would make an unset activity indistinguishable from one that chose
     // English, and the deployment default could never apply.
     language: '',
-    aiMode: 'no-positive',
+    aiMode: 'positive',
   };
   let currentQuestion = null;
   let currentField = 'prompt';
@@ -1627,7 +1627,7 @@ export function parseSheetToBlocks(lines, options = {}) {
         // Keep the authored comma-separated flags intact. The evaluator
         // resolves `positive` / `no-positive`; unknown future flags (such as
         // `brief`) survive parsing rather than becoming visible worksheet text.
-        meta.aiMode = String(content || '').trim() || 'no-positive';
+        meta.aiMode = String(content || '').trim() || 'positive';
         const invalidFlags = unsupportedAiModeFlags(meta.aiMode);
         if (invalidFlags.length) {
           pushIssue(
@@ -2675,9 +2675,6 @@ export function renderBlocks(blocks, options = {}) {
     if (block.type === 'groupIntro') {
       const groupIntroAnchorRef = React.createRef();
       const isSelectedPreviewGroup = runMode === 'preview' && selectedPreviewKey === block.previewKey;
-      const retriesRequired = Number.isFinite(Number(block.retriesRequired))
-        ? Math.max(0, Number(block.retriesRequired))
-        : null;
       return (
         <React.Fragment key={`groupIntro-${index}`}>
           {typeof renderInsertBeforeGroup === 'function' ? renderInsertBeforeGroup(block) : null}
@@ -2703,11 +2700,6 @@ export function renderBlocks(blocks, options = {}) {
             }
           >
             <strong>{block.groupId}. <span dangerouslySetInnerHTML={{ __html: block.content }} /></strong>
-            {retriesRequired != null ? (
-              <span className="ms-2 badge bg-light text-dark border">
-                Retries: {retriesRequired}
-              </span>
-            ) : null}
             {!suppressStudentTestFeedbackUi && renderInfoBubbles(block, 'questiongroup', `groupIntro-${index}`, groupIntroAnchorRef)}
             {runMode === 'preview' && !suppressStudentTestFeedbackUi && renderInfoBubbles(
               block,

@@ -109,10 +109,10 @@ test('the vocabulary does not shrink without someone noticing', () => {
   assert.deepEqual(missing, [], `grammar no longer defines: ${missing.join(', ')}`);
 });
 
-test('aimode has a defined comma-list grammar and a conservative default', () => {
+test('aimode has a defined comma-list grammar and praise on by default', () => {
   assert.deepEqual(grammar.COMMA_LIST_VALUES.aimode, {
     values: ['positive', 'no-positive', 'brief', 'lenient'],
-    default: ['no-positive'],
+    default: ['positive'],
     scopes: ['root', 'question'],
   });
   assert.ok(grammar.SINGLETONS.root.includes('aimode'));

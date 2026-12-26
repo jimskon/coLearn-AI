@@ -108,6 +108,7 @@ app.use('/api/ai', aiRoutes);
 app.post('/api/ai/trial-answer', require('./ai/grading').trialAnswerHttp);
 app.post('/api/ai/trial-judge', require('./ai/grading').trialJudgeHttp);
 app.use('/api/ai-models', require('./ai_models/routes'));
+app.use('/api/coaching', require('./coaching/routes'));
 app.use('/api/auth', require('./auth/routes'));
 app.use('/api/users', require('./users/routes'));
 app.use('/api/courses', require('./courses/routes'));

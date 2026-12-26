@@ -140,13 +140,13 @@
   // Comma-separated AI-evaluation flags. `aimode` may occur once in the
   // activity preamble and once in an individual question. A question value
   // overrides the activity value. When neither is supplied, these defaults
-  // apply: no positive accepted-answer message and normal evaluation
+  // apply: praise for well-reasoned answers and normal evaluation
   // strictness. Additional flags may be added without changing the markup
   // form.
   const COMMA_LIST_VALUES = {
     aimode: {
       values: ['positive', 'no-positive', 'brief', 'lenient'],
-      default: ['no-positive'],
+      default: ['positive'],
       scopes: ['root', 'question'],
     },
   };

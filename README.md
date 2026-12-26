@@ -185,6 +185,20 @@ The check runs every minute (`server/research/autoEnd.js`). Events: `activity_en
 
 ---
 
+## Coaching in group activities
+
+When a group submits its answers, the AI does not grade them. It notes which ideas are present, missing or wrong (`server/coaching/notes.js`), and fixed rules choose the reply from those notes, the time used and how the group works (`server/coaching/rules.js`). `MarkUp.md` describes what students see and what authors can set.
+
+- **The server keeps the clock** (`server/coaching/clock.js`). Students' pages report every 10 seconds; the server decides when **Continue** appears and when a group goes on.
+- **A group never leaves unfinished work without a review** of what was good and what was missing. What was open stays marked in the saved answers.
+- **If the AI cannot be reached**, the answers are saved, **Continue** appears, and nobody is told that something is wrong.
+- **Stored:** `coaching_groups` holds the current state of each question group of a run; `coaching_replies` holds every reply with the AI's notes. Both are removed with the run.
+- **Before restarting the server**, run migration `029` (`migrations/run-all.sh`). Without it, groups can answer and go on, but get no coaching.
+
+Tests, assignments and practice tests are graded separately and are not affected.
+
+---
+
 ## AI models
 
 The system can use **OpenAI** or **Anthropic** (Claude). Everything is set in `server/.env`; restart the server after a change. Model names change as providers retire them, so update these settings rather than the code.
@@ -215,11 +229,11 @@ To go back to OpenAI, set `AI_PROVIDER=openai`. A server with none of these line
 
 A model whose name starts with `claude-` goes to Anthropic; any other goes to OpenAI.
 
-**Choosing a model for a class.** Instructors choose the model for a group activity on **Group Setup** before class, or on **View Groups** during class. It applies to every group from its next **Check**, and to `\ai` blocks that name no model. The choice is kept per course and activity (`activity_ai_models`) and logged (`ai_model_changed` in `audit_log`). Demo visitors cannot change it.
+**Choosing a model for a class.** Instructors choose the model for a group activity on **Group Setup** before class, or on **View Groups** during class. It applies to every group from its next submit, and to `\ai` blocks that name no model. The choice is kept per course and activity (`activity_ai_models`) and logged (`ai_model_changed` in `audit_log`). Demo visitors cannot change it.
 
 **Tests and assignments** always use the server's grading model, so everyone is graded alike: no choice, no fallback, and no switch when the budget is used up. If that model fails, the question says so and can be regraded.
 
-**When the AI fails.** The fallback model is asked. If that fails too, or there is none, a group sees that AI feedback is unavailable and may continue; it does not count as an attempt.
+**When the AI fails.** The fallback model is asked. If that fails too, or there is none, a group is told that its answer is saved but could not be reviewed, and may continue.
 
 **Use and cost.** Every call is recorded in `ai_usage`: time, activity, run, purpose, model, tokens, estimated cost, how long it took, and how it ended. Never a prompt, an answer, or a student. View Groups shows the totals for the activity and each group, refreshed every 10 seconds, and the server's month (UTC, like the providers' bills). Costs are estimates from list prices; the provider's bill is exact.
 
@@ -231,7 +245,7 @@ A missing setting uses the default shown. With `AI_PROVIDER=anthropic`, `OPENAI_
 
 | Setting | Default | Used for |
 |---|---|---|
-| `OPENAI_MODEL` | `gpt-6-luna` | Group activities: checking written answers and code (**Check**). |
+| `OPENAI_MODEL` | `gpt-6-luna` | Group activities: coaching on written answers and code. |
 | `OPENAI_GRADING_MODEL` | `OPENAI_MODEL` | Grading tests, assignments, and practice checks (including **Grade This Question** and **Regrade**); answering a student's question in a group activity; the **Summary** AI review. |
 | `AI_BLOCK_MODELS` | `gpt-6-luna,gpt-4o-mini` | Models an `\ai` block may use, comma-separated. The **first is the default**. |
 | `CREATOR_MODELS` | `gpt-6-luna,gpt-6.1-terra` | The activity creator's model menu, comma-separated. The **first is the default**, and the only choice for demo creators. |
@@ -243,11 +257,11 @@ A missing setting uses the default shown. With `AI_PROVIDER=anthropic`, `OPENAI_
 | Setting | Default | Used for |
 |---|---|---|
 | `AI_BLOCK_REASONING_EFFORT` | `low` | `\ai` blocks: short classroom help. |
-| `FEEDBACK_REASONING_EFFORT` | blank | Group **Check** feedback (`OPENAI_MODEL`). |
+| `FEEDBACK_REASONING_EFFORT` | blank | Coaching in group activities (`OPENAI_MODEL`). |
 | `GRADING_REASONING_EFFORT` | blank | Everything that uses `OPENAI_GRADING_MODEL`. |
 | `CREATOR_REASONING_EFFORT` | blank | The activity creator. |
 
-**Claude** takes `low`, `medium`, `high`, `xhigh`, `max` in the same settings (`none` and `minimal` count as `low`). Blank means `low` for group **Check** feedback and `medium` for grading and the creator.
+**Claude** takes `low`, `medium`, `high`, `xhigh`, `max` in the same settings (`none` and `minimal` count as `low`). Blank means `low` for coaching and `medium` for grading and the creator.
 
 Older OpenAI models (GPT-4 and earlier, e.g. `gpt-4o-mini`) are not reasoning models: they get no reasoning effort and use a temperature instead.
 
@@ -265,8 +279,8 @@ Every limit can be set in `server/.env`; restart the server after changing one. 
 |---|---|---|
 | `GRADING_TOKENS` | 2500 | AI grading of tests, assignments, and practice checks: one call for code and output, one for the written answer. Also **Grade This Question** and **Regrade**. |
 | `PRACTICE_HINT_TOKENS` | 300 | The hint shown in practice mode after a wrong multiple-choice pick. |
-| `GROUP_FEEDBACK_TOKENS` | 700 | Group activities: checking a written answer and writing feedback. |
-| `CODE_FEEDBACK_TOKENS` | 700 | Group activities: checking code (with its output and supporting files) and writing feedback. |
+| `COACHING_TOKENS` | 2500 | Group activities: the notes and reply for one question group. |
+| `GROUP_FEEDBACK_TOKENS`, `CODE_FEEDBACK_TOKENS` | 700 | The earlier check of group answers, used only by pages opened before version 2.7. |
 | `AI_BLOCK_TOKENS` | 1600 | `\ai` blocks (the inline AI assistant), for reasoning models. Older models such as `gpt-4o-mini` are capped at 500 or this value, whichever is smaller. |
 | `CREATOR_DRAFT_TOKENS` | 3500 | Activity creator: writing a first draft of an activity. |
 | `CREATOR_REVISION_TOKENS` | 3200 | Activity creator: revising one question. If the result is cut off, it retries once at double the limit. |
@@ -291,15 +305,15 @@ Raising a limit costs nothing on ordinary calls: the model uses only what it nee
 
 For each question, the AI writes a correct answer (using `\sampleresponses`, `\feedbackprompt`, and the rubric when present). If the question has code, the code is run the way a student's **Run** button runs it: in the browser for `\python` and `\pythonturtle`, or on the remote runner for `\pythonremote` and `\cpp`, with any input the program reads. Edits the answer makes to `\file` blocks carry over to later questions. The answer and output then go to the grader for the activity's mode:
 
-- **Group** (and demo, playground): the group **Check**. It passes if the answer is accepted.
+- **Group** (and demo, playground): the coaching students get. It passes if the AI finds nothing missing or wrong.
 - **Test, practice, assignment**: the scored grading used on submit. It passes with full marks. Questions without `\score` are not graded and are skipped.
 
 **Near miss, then fixed** (the second choice in the Trial Run window) writes two answers per question: a near miss with one realistic mistake, then the correct answer. Both are run and graded. A question passes when:
 
-- the near miss is not accepted (group) or loses points (test, practice, assignment);
+- the mistake is noticed (group) or loses points (test, practice, assignment);
 - its feedback points at the planted mistake (an AI check of the feedback);
 - in group and practice mode, that feedback does not give the answer away;
-- the fixed answer is accepted or gets full marks.
+- nothing is missing from the fixed answer, or it gets full marks.
 
 The report lists each check, the planted mistake, and both attempts with their feedback.
 

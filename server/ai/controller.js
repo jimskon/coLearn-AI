@@ -2614,6 +2614,10 @@ async function evaluateCppCode(req, res) {
 
 module.exports = {
   formatSupportingFiles,
+  looksGibberish,
+  buildChatCompletionOptions,
+  fetchClassGuidance,
+  getActivityFeedbackLanguage,
   assistInlineActivity,
   assistActivityAi,
   runInlineAiCompletion,

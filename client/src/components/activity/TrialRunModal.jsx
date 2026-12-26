@@ -1,15 +1,15 @@
 // Trial Run (activity editor): answer every question with a correct answer,
 // run any code the way a student's Run button would, and send the answer to
-// the grader students use for this activity's mode. Nothing is saved: the
-// group graders get dryRun, and test grading is stateless.
+// the check students get in this activity's mode. Nothing is saved.
 //
-//   group / demo / playground  -> group Check (/evaluate-response, /evaluate-code)
+//   group / demo / playground  -> group coaching (/api/coaching/preview)
 //   test / practice / assignment -> scored grading (/grade-test-question)
 import React, { useMemo, useRef, useState } from 'react';
 import { Modal, Button, ButtonGroup, Table, Badge, Alert, ProgressBar } from 'react-bootstrap';
 import { parseSheetToBlocks, questionKey } from '../../utils/parseSheet';
 import { runSkulptCode } from '../../utils/runSkulptCode';
 import { editedFilesUsedBy } from '../../utils/fileBlocks';
+import { authorSettings, questionForCheck } from '../../utils/coaching';
 import htmlText from '../../../../shared/stripHtml.cjs';
 import { API_BASE_URL } from '../../config';
 
@@ -364,35 +364,10 @@ export default function TrialRunModal({ show, onHide, sourceText = '', features 
       };
     }
 
-    // Group Check: written/table answers go to the response checker, code-only
-    // questions to the code checker (same split as the run page).
-    const common = {
-      questionText,
-      sampleResponse: q.samples?.[0] || '',
-      feedbackPrompt: q.feedback?.[0] || '',
-      followupPrompt: q.followups?.[0] || '',
-      guidance: ctx.headers.aicodeguidance || '',
-      activityAiMode: meta.aiMode || 'no-positive',
-      questionAiMode: q.aiMode || '',
-      activityLanguage: meta.language || '',
-      retriesRequired: q.retriesRequired ?? 0,
-      dryRun: true,
-    };
-    let g;
-    if (wantsText || q.hasTableResponse) {
-      g = await postJson('/api/ai/evaluate-response', {
-        ...common,
-        qid,
-        responseMode: q.responseMode || 'answer',
-        studentAnswer: answer.responseText || '',
-        hasTableResponse: !!q.hasTableResponse,
-        context: {
-          activitycontext: ctx.headers.activitycontext || 'Unnamed Activity',
-          studentLevel: ctx.headers.studentlevel || 'intro',
-        },
-        codeContext: (q.codeBlocks || []).map((b) => b.content).filter(Boolean).join('\n\n'),
-      }, 'Grading (group Check)');
-    } else if (sameCode(answer.code, box.starter) && editedFilesUsedBy(
+    // Group activities: the same split as the run page. A question with a
+    // written or table answer is judged on that, otherwise on its program.
+    const isText = wantsText || q.hasTableResponse;
+    if (!isText && sameCode(answer.code, box.starter) && editedFilesUsedBy(
       answer.code,
       box.includeFiles,
       contents,
@@ -404,27 +379,31 @@ export default function TrialRunModal({ show, onHide, sourceText = '', features 
         ...att,
         accepted: false,
         starterUnchanged: true,
-        score: 'not accepted',
-        feedback: 'Modify the starter program to solve the task, then submit again.',
+        score: 'something missing',
+        feedback: 'Change the starter program to solve the task, then submit.',
       };
-    } else {
-      g = await postJson('/api/ai/evaluate-code', {
-        ...common,
-        studentCode: answer.code,
-        codeVersion: qid,
-        lang: box.lang,
-        isCodeOnly: true,
-        outputText: output,
-        supportingFiles: supportingFiles.filter((f) => f.content.trim()),
-      }, 'Grading (group code Check)');
     }
-    const accepted = g.accepted === true;
+    const result = await postJson('/api/coaching/preview', {
+      groupNum: 1,
+      trigger: 'check',
+      questions: [questionForCheck(q, {
+        qid,
+        questionText,
+        kind: isText ? 'text' : 'code',
+        answer: (isText ? answer.responseText : answer.code) || '',
+        output,
+        codeContext: isText ? (answer.code || (q.codeBlocks || []).map((b) => b.content).filter(Boolean).join('\n\n')) : '',
+        files: isText ? [] : supportingFiles.filter((f) => f.content.trim()),
+      })],
+      ...authorSettings({ ...ctx.headers, meta }),
+    }, 'Checking the answer');
+    if (result.open?.[qid] === undefined) throw new Error('The AI could not review this answer. Try again in a moment.');
+    const accepted = result.open[qid] === false;
     return {
       ...att,
       accepted,
-      score: accepted ? 'accepted' : 'not accepted',
-      feedback: [g.feedback || g.comment, g.followup || g.followupQuestion]
-        .map((x) => String(x || '').trim()).filter(Boolean).join('\n\n'),
+      score: accepted ? 'complete' : 'something missing',
+      feedback: result.state?.reply?.text || '',
     };
   }
 
@@ -475,12 +454,12 @@ export default function TrialRunModal({ show, onHide, sourceText = '', features 
       };
     }
     if (r.starterUnchanged) {
-      return { ...row, status: 'fail', detail: 'The correct answer leaves the starter code unchanged, but the group Check requires students to change the code.' };
+      return { ...row, status: 'fail', detail: 'The correct answer leaves the starter code unchanged, but students must change the code before they can submit it.' };
     }
     return {
       ...row,
       status: r.accepted ? 'pass' : 'fail',
-      detail: r.accepted ? 'A correct answer was accepted.' : 'A correct answer was not accepted.',
+      detail: r.accepted ? 'The AI found everything in a correct answer.' : 'The AI found something missing or wrong in a correct answer.',
     };
   }
 
@@ -516,7 +495,7 @@ export default function TrialRunModal({ show, onHide, sourceText = '', features 
         ok: caught,
         text: graded
           ? (caught ? `Near miss lost points (${wrong.score}).` : `Near miss got full marks (${wrong.score}); the grading is too lenient.`)
-          : (caught ? 'Near miss was not accepted.' : 'Near miss was accepted; the Check is too lenient.'),
+          : (caught ? 'The mistake was noticed.' : 'The mistake was not noticed.'),
       },
     ];
     if (judge) {
@@ -537,7 +516,7 @@ export default function TrialRunModal({ show, onHide, sourceText = '', features 
         ? 'The fixed answer leaves the starter code unchanged, which the group Check refuses.'
         : graded
           ? (passedFix ? `Fixed answer earned full marks (${right.score}).` : `Fixed answer earned only ${right.score}.`)
-          : (passedFix ? 'Fixed answer was accepted.' : 'Fixed answer was not accepted.'),
+          : (passedFix ? 'The AI found everything in the fixed answer.' : 'The AI found something missing or wrong in the fixed answer.'),
     });
 
     const failedGrade = wrong.failed || right.failed;
@@ -676,16 +655,16 @@ export default function TrialRunModal({ show, onHide, sourceText = '', features 
               The AI answers every question correctly, runs any code, and sends the answer to the
               {graded
                 ? ` scored grading used in ${mode} mode. Each question should get full marks.`
-                : ' group Check. Each answer should be accepted.'}
+                : ' check used in group activities. It should find nothing missing.'}
             </>
           ) : (
             <>
               For each question the AI first submits a near miss (one realistic mistake), then the fixed answer.
               {graded
                 ? ' The near miss should lose points, with feedback that points at the mistake'
-                : ' The near miss should not be accepted, and its feedback should point at the mistake'}
+                : ' The mistake should be noticed, and the reply should point at it'}
               {graded && mode !== 'practice' ? '.' : ' without giving the answer away.'}
-              {graded ? ' The fixed answer should get full marks.' : ' The fixed answer should be accepted.'}
+              {graded ? ' The fixed answer should get full marks.' : ' Nothing should be missing from the fixed answer.'}
             </>
           )}
           {' '}Uses the text in the editor. Nothing is saved.

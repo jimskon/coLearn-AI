@@ -18,6 +18,7 @@ const { TURN_REASONS, recordTurnChange, recordInstructorForceAdvance, recordPaus
 const { recordActivity } = require('../research/activityRecorder');
 const { JSDOM } = require('jsdom');
 const { recordAuditEvent } = require('../utils/auditLogger');
+const { clearCoaching } = require('../coaching/service');
 const { ensureTestFocusSchema } = require('../utils/testFocusSchema');
 const { ensureAssignmentDueSchema } = require('../utils/assignmentDueSchema');
 const { ensureRandomizeOrderSchema } = require('../utils/randomizeOrderSchema');
@@ -532,6 +533,7 @@ async function clearResponsesForInstance(req, res) {
       `DELETE FROM responses WHERE activity_instance_id = ?`,
       [instanceId]
     );
+    await clearCoaching(db, [instanceId]);
 
     // Reset submission + reopen state so instructor can restart
     await db.query(
@@ -1935,6 +1937,8 @@ async function submitGroupResponses(req, res) {
       latestRows.map((row) => [String(row.question_id || '').trim(), String(row.response ?? '')])
     );
 
+    const groupIsComplete = normalizeStatus(latestByQid.get(`${groupNum}state`)) === 'complete';
+
     const submittedStatusEntries = Object.entries(answers).filter(([qidRaw]) => {
       const qid = String(qidRaw || '').trim();
       // Status rows are question-level completion markers such as 2aS or 12bS.
@@ -1984,7 +1988,8 @@ async function submitGroupResponses(req, res) {
         isFinalAiFeedbackEntry(qid, baseQid)
       );
 
-      if (isAcceptedQuestionState(latestByQid, baseQid)) {
+      // An accepted answer can still be improved until the group has gone on.
+      if (groupIsComplete && isAcceptedQuestionState(latestByQid, baseQid)) {
         payloadEntries.push(...finalFeedbackEntries);
         continue;
       }

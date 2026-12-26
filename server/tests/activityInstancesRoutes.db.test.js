@@ -737,8 +737,9 @@ test('submit-group freezes accepted answers but persists final AI feedback', asy
        (?, '1a', 'seed-1', 'text', 'already accepted', ?),
        (?, '1aFM', 'seed-1', 'text', 'accepted', ?),
        (?, '1aAF', 'seed-1', 'text', 'resolved', ?),
-       (?, '1b', 'seed-1', 'text', 'old answer', ?)`,
-    [instanceId, studentA.id, instanceId, studentA.id, instanceId, studentA.id, instanceId, studentA.id]
+       (?, '1b', 'seed-1', 'text', 'old answer', ?),
+       (?, '1state', 'seed-1', 'text', 'complete', ?)`,
+    [instanceId, studentA.id, instanceId, studentA.id, instanceId, studentA.id, instanceId, studentA.id, instanceId, studentA.id]
   );
 
   const response = await requestJson(studentA, `/api/activity-instances/${instanceId}/submit-group`, {

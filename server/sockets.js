@@ -191,6 +191,11 @@ function attachSockets(server, { sessionMiddleware, isAllowedOrigin }) {
     });
   };
 
+  // The reply to a question group, for everyone in the group (coaching/).
+  global.emitCoaching = function emitCoaching(instanceId, state) {
+    io.to(runRoom(instanceId)).emit('coaching:update', { instanceId, state, ts: Date.now() });
+  };
+
   // Access is checked when joining, so end it when it is taken away later.
   global.endLiveSession = function endLiveSession(sessionId) {
     io.in(sessionRoom(sessionId)).disconnectSockets();

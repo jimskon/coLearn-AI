@@ -182,9 +182,9 @@ test('parseRawPreamble extracts studentLevel, activityContext, aiCodeGuidance', 
   assert.equal(r.aiCodeGuidance, 'No code');
 });
 
-test('parseRawPreamble extracts aiMode, defaults to no-positive', () => {
+test('parseRawPreamble extracts aiMode, defaults to positive', () => {
   assert.equal(parseRawPreamble(['\\aimode{passive}']).aiMode, 'passive');
-  assert.equal(parseRawPreamble(['\\title{T}']).aiMode, 'no-positive');
+  assert.equal(parseRawPreamble(['\\title{T}']).aiMode, 'positive');
 });
 
 test('parseRawPreamble extracts retries and language', () => {

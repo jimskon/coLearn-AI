@@ -251,8 +251,13 @@ async function preview(input) {
 
 /** Forget the coaching of cleared runs. */
 async function clearCoaching(conn, instanceIds) {
-  await conn.query('DELETE FROM coaching_groups WHERE activity_instance_id IN (?)', [instanceIds]);
-  await conn.query('DELETE FROM coaching_replies WHERE activity_instance_id IN (?)', [instanceIds]);
+  try {
+    await conn.query('DELETE FROM coaching_groups WHERE activity_instance_id IN (?)', [instanceIds]);
+    await conn.query('DELETE FROM coaching_replies WHERE activity_instance_id IN (?)', [instanceIds]);
+  } catch (err) {
+    // Without migration 029 there is no coaching to clear.
+    if (err?.code !== 'ER_NO_SUCH_TABLE') throw err;
+  }
 }
 
 module.exports = { tick, check, preview, listStates, clearCoaching, wantsPraise, publicState };

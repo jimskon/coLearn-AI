@@ -70,10 +70,13 @@ defines appears in the briefing, so the two cannot drift apart quietly.
   you can select and copy the markup yourself — but you then only have the
   activity, not the briefing.
 
-## Advanced settings
+## Settings without an LLM
 
-The **Advanced** dialog's *Apply to Draft* used to route through the same
-whole-activity AI revision — risking the entire document to change two lines.
-It now edits the `\language{}` and `\retries{}` headers directly. Difficulty and
-info boxes remain generation-time hints; they guide a new draft and have no
-markup to apply to an existing one.
+Single settings need neither an LLM nor the tags by heart. **Activity settings**,
+at the top of the editor, holds those of the whole activity; the panel beside a
+selected question or question group holds the rest. Each shows the tag it writes,
+and only the lines of a changed setting are touched. See "Setting tags in the
+editor" in `MarkUp.md`.
+
+Difficulty and info boxes are hints for a new AI draft. They are on the Create
+Activity form and have no tag.

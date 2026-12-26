@@ -108,7 +108,6 @@ test('normalizeGeneratedDraft salvages structured plain-text activity output int
   const result = normalizeGeneratedDraft(raw, {
     title: 'Introduction to Python',
     mode: 'group',
-    retriesRequired: 3,
     timedSections: [],
     majorSections: ['Learning Objectives', 'Exploration'],
     classLevel: 'Any',
@@ -137,7 +136,6 @@ test('renderFallbackTemplate omits section markup for test drafts', () => {
       { title: 'Learning Objectives', minutes: 20 },
       { title: 'Exploration', minutes: 40 },
     ],
-    retriesRequired: 0,
     classLevel: 'First Year College',
     classTopicDomain: 'Programming',
     classDescription: 'A closed-book assessment.',
@@ -161,7 +159,6 @@ test('renderFallbackTemplate omits section markup for assignment drafts', () => 
       { title: 'Learning Objectives', minutes: 30 },
       { title: 'Exploration', minutes: 60 },
     ],
-    retriesRequired: 0,
     classLevel: 'First Year College',
     classTopicDomain: 'Programming',
     classDescription: 'A project-style lab assignment.',
@@ -196,7 +193,6 @@ test('normalizeGeneratedDraft repairs missing endquestion markers in generated m
   const result = normalizeGeneratedDraft(raw, {
     title: 'Introduction to Python',
     mode: 'group',
-    retriesRequired: 3,
     timedSections: [],
     majorSections: ['Exploration'],
     classLevel: 'Any',
@@ -231,7 +227,6 @@ test('normalizeGeneratedDraft moves ai blocks out of question bodies', () => {
   const result = normalizeGeneratedDraft(raw, {
     title: 'AI helper',
     mode: 'group',
-    retriesRequired: 3,
     timedSections: [],
     majorSections: ['Exploration'],
     classLevel: 'Any',
@@ -263,7 +258,6 @@ test('normalizeGeneratedDraft replaces textresponse with python block for code-w
   const result = normalizeGeneratedDraft(raw, {
     title: 'Introduction to Python',
     mode: 'group',
-    retriesRequired: 3,
     timedSections: [],
     majorSections: ['Application'],
     classLevel: 'Any',
@@ -298,7 +292,6 @@ test('normalizeGeneratedDraft uses a python block when salvaging plain-text code
   const result = normalizeGeneratedDraft(raw, {
     title: 'Introduction to Python',
     mode: 'group',
-    retriesRequired: 3,
     timedSections: [],
     majorSections: ['Exploration'],
     classLevel: 'Any',
@@ -329,7 +322,6 @@ test('normalizeGeneratedDraft decodes common html entities in generated markup',
   const result = normalizeGeneratedDraft(raw, {
     title: 'Roles & Teams',
     mode: 'group',
-    retriesRequired: 3,
     timedSections: [],
     majorSections: ['Exploration'],
     classLevel: 'Any',
@@ -366,7 +358,6 @@ test('normalizeGeneratedDraft removes unsupported one-per-line and per-member te
   const result = normalizeGeneratedDraft(raw, {
     title: 'POGIL Roles',
     mode: 'group',
-    retriesRequired: 3,
     timedSections: [],
     majorSections: ['Exploration'],
     classLevel: 'Any',
@@ -396,7 +387,6 @@ test('normalizeGeneratedDraft applies requested timers to matching sections', ()
   const result = normalizeGeneratedDraft(raw, {
     title: 'Timed activity',
     mode: 'group',
-    retriesRequired: 3,
     timedSections: [{ title: 'Exploration', minutes: 12 }],
     majorSections: ['Exploration'],
     classLevel: 'Any',

@@ -89,14 +89,9 @@
   // Question-scope tags the visual editor's inspector owns: it strips these from
   // the body and re-emits them from its own state. Everything else in a question
   // body must be preserved verbatim.
-  // `aimode` is deliberately *not* inspector-managed yet. It is valid markup
-  // and must therefore survive a visual-editor edit verbatim, but the current
-  // inspector has no dedicated control for it. Adding it to this list before
-  // that control exists would cause the serializer to remove it.
-  // `questiontype` (research category) is not in this list either: the
-  // serializer handles it separately, keeping the original line verbatim (even
-  // an unknown value) unless the inspector's Question Type control changes it.
-  // `cognitivetag` (research tag) has no inspector control: kept verbatim.
+  // `aimode`, `questiontype` and `cognitivetag` are not in this list although
+  // they have controls: the serializer keeps the original line verbatim (even
+  // an unknown value) unless the control for it is changed.
   const MANAGED_QUESTION_TAGS = SINGLETONS.question.filter(
     (tag) => tag !== 'aimode' && tag !== 'questiontype' && tag !== 'cognitivetag'
   );

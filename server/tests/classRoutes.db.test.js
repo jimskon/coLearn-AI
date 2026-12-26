@@ -566,7 +566,6 @@ test('creator draft route creates a local draft from the template and class meta
           { title: 'Application', minutes: 15 },
           { title: 'Reflection', minutes: 10 },
         ],
-        retries_required: 3,
         createdBy: creatorId,
       },
     });
@@ -584,7 +583,6 @@ test('creator draft route creates a local draft from the template and class meta
       { title: 'Application', minutes: 15 },
       { title: 'Reflection', minutes: 10 },
     ]);
-    assert.equal(create.body.retries_required, 3);
     assert.equal(create.body.generation_status, 'generated');
     assert.equal(create.body.generation_error, null);
     assert.match(create.body.content_text, /\\title\{Sorting Warmup\}/);

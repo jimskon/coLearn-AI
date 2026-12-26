@@ -741,7 +741,6 @@ exports.createCreatorDraft = async (req, res) => {
     major_sections = CREATOR_MAJOR_SECTION_OPTIONS,
     use_timed_sections = false,
     timed_sections = [],
-    retries_required = 3,
     language = 'English',
     createdBy,
   } = req.body || {};
@@ -758,7 +757,6 @@ exports.createCreatorDraft = async (req, res) => {
       ? CREATOR_MAJOR_SECTION_OPTIONS.filter((sectionName) => major_sections.includes(sectionName))
       : [];
   const normalizedUseTimedSections = normalizedSectionlessMode ? false : use_timed_sections === true;
-  const normalizedRetriesRequired = Math.max(0, Math.round(Number(retries_required) || 0));
   const normalizedLanguage = String(language || 'English')
     .replace(/[{}\r\n]+/g, ' ')
     .trim()
@@ -821,7 +819,6 @@ exports.createCreatorDraft = async (req, res) => {
       selectedModel: normalizedSelectedModel,
       majorSections: normalizedMajorSections,
       timedSections: normalizedTimedSections,
-      retriesRequired: normalizedRetriesRequired,
       language: normalizedLanguage,
       classLevel: classRow.level,
       classTopicDomain: classRow.topic_domain,
@@ -870,7 +867,6 @@ exports.createCreatorDraft = async (req, res) => {
       major_sections: normalizedMajorSections,
       use_timed_sections: normalizedUseTimedSections,
       timed_sections: normalizedTimedSections,
-      retries_required: normalizedRetriesRequired,
       language: normalizedLanguage,
       generation_status: generation.generation_status,
       generation_error: generation.generation_error,

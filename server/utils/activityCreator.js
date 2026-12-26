@@ -15,7 +15,7 @@ const DEFAULT_CREATOR_TIMEOUT_MS = Object.freeze({ openai: 45000, anthropic: 150
 const CREATOR_CLAUDE_MIN_TOKENS = 8000;
 const CREATOR_HOUSE_STYLE_SUMMARY = [
   'Markup rules:',
-  '- Start with \\title{...}, \\mode{...}, \\language{...}, \\studentlevel{...}, \\activitycontext{...}, and \\retries{n}.',
+  '- Start with \\title{...}, \\mode{...}, \\language{...}, \\studentlevel{...}, and \\activitycontext{...}.',
   '- Use \\section{Title} or \\section{Title}{minutes} for each requested section.',
   '- Put interactive work inside \\questiongroup{...} ... \\endquestiongroup.',
   '- Put each prompt inside \\question{...} ... \\endquestion.',
@@ -55,7 +55,7 @@ function buildActivityGenerationInstructions(modeOrFlag) {
   return [
     'You are an expert instructional designer creating editable activity markup for coLearn-AI.',
     'Return only valid activity markup. Do not use Markdown code fences. Do not add commentary before or after the markup.',
-    'Use these commands when appropriate: \\title{...}, \\mode{...}, \\language{...}, \\studentlevel{...}, \\activitycontext{...}, \\retries{n}, \\section{...}, \\section{...}{minutes}, \\questiongroup{...}, \\question{...}, \\textresponse{n}, \\info{target,seconds}{...}, \\sampleresponses{...}, \\feedbackprompt{...}, \\followupprompt{...}, \\questiontype{...}, \\python ... \\endpython, \\pythonremote ... \\endpythonremote, \\cpp ... \\endcpp, \\ai{mode}, \\aititle{...}, \\aiprompt{...}, \\aiguardrail{...}, \\aicontext{...}, \\aiinput{n}, \\endai, \\endquestion, \\endquestiongroup.',
+    'Use these commands when appropriate: \\title{...}, \\mode{...}, \\language{...}, \\studentlevel{...}, \\activitycontext{...}, \\section{...}, \\section{...}{minutes}, \\questiongroup{...}, \\question{...}, \\textresponse{n}, \\info{target,seconds}{...}, \\sampleresponses{...}, \\feedbackprompt{...}, \\followupprompt{...}, \\questiontype{...}, \\python ... \\endpython, \\pythonremote ... \\endpythonremote, \\cpp ... \\endcpp, \\ai{mode}, \\aititle{...}, \\aiprompt{...}, \\aiguardrail{...}, \\aicontext{...}, \\aiinput{n}, \\endai, \\endquestion, \\endquestiongroup.',
     'Only include \\info blocks if the creator explicitly asks for them.',
     'If you use \\info, only use these targets: questiongroup, question, textresponse, coderesponse, submitbutton, and aifeedback. Never use \\info{instructor,...}.',
     isTestMode
@@ -73,7 +73,6 @@ function buildActivityGenerationInstructions(modeOrFlag) {
     !isSectionlessMode && 'If a timed section plan is provided, use the exact section titles and emit them as \\section{Title}{minutes}.',
     'If the activity uses turtle graphics, always wrap the turtle code in \\pythonturtle ... \\endpythonturtle.',
     'For \\pythonturtle blocks, do not invent tiny explicit timeouts. Omit the timeout unless a specific non-default runtime limit is truly needed. Prefer \\pythonturtle{WxH} over \\pythonturtle{WxH,timeout}.',
-    'Emit one global \\retries{n} directive near the top of the activity using the requested retry count.',
     'If you include code examples, wrap them in explicit code blocks such as \\cpp ... \\endcpp, \\python ... \\endpython, or \\pythonremote ... \\endpythonremote. Never paste raw code directly into question text.',
     'Only use a runnable \\python block when students must write or modify executable Python code.',
     'If students are asked to modify existing code, repeat the current code in a new editable \\python block so they can run and test the changed version.',
@@ -160,7 +159,6 @@ function renderFallbackTemplate({
   selectedModel,
   majorSections,
   timedSections,
-  retriesRequired,
   language = 'English',
   classLevel,
   classTopicDomain,
@@ -180,7 +178,6 @@ function renderFallbackTemplate({
     .replace('__CLASS_TOPIC_DOMAIN__', sanitizeHeaderValue(classTopicDomain, 'Not specified'))
     .replace('__DURATION_MINUTES__', String(durationMinutes))
     .replace('__SELECTED_MODEL__', sanitizeHeaderValue(selectedModel, getAiModels().creator[0]))
-    .replace('__RETRIES_REQUIRED__', String(Math.max(0, Math.round(Number(retriesRequired) || 0))))
     .replace('__MAJOR_SECTIONS_BLOCK__', normalizeTextBlock(renderedMajorSections.join(', '), isSectionlessMode ? 'No sections requested.' : 'Not specified.'))
     .replace('__TIMED_SECTIONS_BLOCK__', normalizeTextBlock(
       normalizeTimedSections(renderedTimedSections).map((section) => `${section.title}: ${section.minutes} minutes`).join('\n'),
@@ -342,21 +339,6 @@ function normalizeLearningObjectivesSection(text) {
 
 function escapeRegExp(value) {
   return String(value || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
-function applyRetriesDirective(text, retriesRequired) {
-  const count = Math.max(0, Math.round(Number(retriesRequired) || 0));
-  const directive = `\\retries{${count}}`;
-
-  if (/^\\retries\{\d+\}$/m.test(text)) {
-    return text.replace(/^\\retries\{\d+\}$/m, directive);
-  }
-
-  const lines = String(text || '').split(/\r?\n/);
-  const anchorIndex = lines.findIndex((line) => /^\\activitycontext\{/.test(line.trim()) || /^\\studentlevel\{/.test(line.trim()) || /^\\mode\{/.test(line.trim()));
-  const insertAt = anchorIndex >= 0 ? anchorIndex + 1 : 0;
-  lines.splice(insertAt, 0, directive);
-  return lines.join('\n');
 }
 
 function applyTimedSectionDirectives(text, timedSections) {
@@ -829,7 +811,6 @@ function coercePlaintextActivityToMarkup(text, fallbackInput) {
     `\\mode{${metadata.mode}}`,
     `\\studentlevel{${metadata.studentLevel}}`,
     `\\activitycontext{${metadata.activityContext}}`,
-    `\\retries{${Math.max(0, Math.round(Number(fallbackInput?.retriesRequired) || 0))}}`,
   ];
 
   let currentSection = '';
@@ -1011,10 +992,7 @@ function normalizeGeneratedDraft(text, fallbackInput) {
       repairGeneratedMarkupClosures(
         normalizePythonTurtleDirectives(
           applyTimedSectionDirectives(
-            applyRetriesDirective(
-              normalizeLearningObjectivesSection(plaintextMarkup || stripped),
-              normalizedFallbackInput.retriesRequired
-            ),
+            normalizeLearningObjectivesSection(plaintextMarkup || stripped),
             normalizedFallbackInput.timedSections
           )
         )
@@ -1059,7 +1037,6 @@ async function generateWithAi({
   selectedModel,
   majorSections,
   timedSections,
-  retriesRequired,
   language = 'English',
   classLevel,
   classTopicDomain,
@@ -1079,7 +1056,6 @@ async function generateWithAi({
     `Mode: ${mode}`,
     `Activity language: ${language}. Write all student-facing markup, sample responses, and feedback prompts in this language.`,
     `Target duration (minutes): ${durationMinutes}`,
-    `Global retries required before bypass: ${Math.max(0, Math.round(Number(retriesRequired) || 0))}`,
     isSectionlessMode
       ? 'No section headings or section timers should appear in the draft.'
       : `Use these major sections in this order: ${(majorSections || []).join(' | ') || 'Learning Objectives | Exploration | Concept Invention | Application | Reflection'}`,
@@ -1266,7 +1242,6 @@ async function generateActivityDraft(input) {
     selectedModel: input.selectedModel,
     majorSections: input.majorSections,
     timedSections: input.timedSections,
-    retriesRequired: input.retriesRequired,
     classLevel: input.classLevel,
     classTopicDomain: input.classTopicDomain,
     classDescription: input.classDescription,

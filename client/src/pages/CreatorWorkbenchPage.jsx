@@ -19,6 +19,7 @@ import {
   Check2,
   ChatDots,
   Eye,
+  GearFill,
   PencilSquare,
   PlayCircle,
   PlusLg,
@@ -46,7 +47,10 @@ import activityStructureDiff from '../../../shared/activityStructureDiff.cjs';
 import activityGrammar from '../../../shared/activityGrammar.cjs';
 import questionEngine from '../../../shared/questionEngine.cjs';
 import llmRevisionPrimer from '../../../shared/llmRevisionPrimer.cjs';
-import { QUESTION_TYPE_OPTIONS } from '../utils/questionTypes';
+import { COGNITIVE_TAG_OPTIONS, QUESTION_TYPE_OPTIONS } from '../utils/questionTypes';
+import { readActivitySettings, readAiMode, writeActivitySettings, writeAiMode } from '../utils/activitySettings';
+import ActivitySettingsModal from '../components/creator/ActivitySettingsModal';
+import SettingNote from '../components/creator/SettingNote';
 
 const { closesBlock } = codeBlockFamilies;
 const { diffActivityStructure, describeRemovals } = activityStructureDiff;
@@ -82,7 +86,6 @@ const emptyAdvancedDraft = {
   language: '',
   include_timing: false,
   timed_section_minutes: {},
-  submit_retries: '3',
   include_info: false,
   difficulty: 'medium',
 };
@@ -126,34 +129,6 @@ function markupHeaderValue(value) {
     .trim();
 }
 
-function upsertLanguageHeader(sourceText, language, fallbackLanguage = 'English') {
-  const normalizedLanguage = markupHeaderValue(language) || fallbackLanguage;
-  const lines = String(sourceText || '').split('\n');
-  const existingIndex = lines.findIndex((line) => /^\\language\{[\s\S]*\}\s*$/.test(line.trim()));
-  if (existingIndex >= 0) {
-    lines[existingIndex] = `\\language{${normalizedLanguage}}`;
-    return lines.join('\n');
-  }
-
-  const modeIndex = lines.findIndex((line) => /^\\mode\{[\s\S]*\}\s*$/.test(line.trim()));
-  lines.splice(modeIndex >= 0 ? modeIndex + 1 : 0, 0, `\\language{${normalizedLanguage}}`);
-  return lines.join('\n');
-}
-
-function upsertRetriesHeader(sourceText, retries) {
-  const count = Number.parseInt(retries, 10);
-  if (!Number.isFinite(count) || count < 0) return sourceText;
-  const lines = String(sourceText || '').split('\n');
-  const existingIndex = lines.findIndex((line) => /^\\retries\{\s*\d+\s*\}\s*$/.test(line.trim()));
-  if (existingIndex >= 0) {
-    lines[existingIndex] = `\\retries{${count}}`;
-    return lines.join('\n');
-  }
-  const languageIndex = lines.findIndex((line) => /^\\language\{[\s\S]*\}\s*$/.test(line.trim()));
-  lines.splice(languageIndex >= 0 ? languageIndex + 1 : 0, 0, `\\retries{${count}}`);
-  return lines.join('\n');
-}
-
 function allocateTimedSectionMinutes(sectionNames, totalMinutes) {
   const sections = Array.isArray(sectionNames) ? sectionNames : [];
   const total = Math.round(Number(totalMinutes));
@@ -172,10 +147,6 @@ function buildAdvancedPromptText(advanced) {
   const language = String(advanced?.language || '').trim();
   if (language && language.toLowerCase() !== 'english') {
     lines.push(`Make the activity in ${language}.`);
-  }
-  const retries = parseInt(advanced?.submit_retries, 10);
-  if (Number.isFinite(retries) && retries !== 3) {
-    lines.push(`Use ${retries} submit retries.`);
   }
   if (advanced?.include_info) {
     lines.push('Include info boxes when helpful.');
@@ -259,6 +230,10 @@ function htmlToEditorText(value) {
     .trim();
 }
 
+// The author's text with its formatting tags. Falls back to the displayed text,
+// which has lost them, for a part that was not written.
+const editorText = (written, html) => (written ?? htmlToEditorText(html)).trim();
+
 function buildQuestionInspectorDraft(block) {
   const multipleChoice = block?.multipleChoice;
   const scoreDraft = (type) => ({
@@ -270,12 +245,15 @@ function buildQuestionInspectorDraft(block) {
     ),
   });
   return {
-    prompt: htmlToEditorText(block?.prompt),
+    prompt: editorText(block?.written?.prompt, block?.prompt),
     responseLines: multipleChoice ? '' : (block?.hasTextResponse ? (Number(block?.responseLines) || 1) : ''),
-    sampleResponse: htmlToEditorText(block?.samples?.[0]),
-    feedbackPrompt: htmlToEditorText(block?.feedback?.[0]),
-    followupPrompt: htmlToEditorText(block?.followups?.[0]),
+    sampleResponse: editorText(block?.written?.sample, block?.samples?.[0]),
+    feedbackPrompt: editorText(block?.written?.feedback, block?.feedback?.[0]),
+    followupPrompt: editorText(block?.written?.followup, block?.followups?.[0]),
     questionType: block?.questionType || '',
+    cognitiveTag: block?.cognitiveTag || '',
+    aiMode: block?.aiMode || '',
+    responseMode: block?.responseMode || 'answer',
     multipleChoiceEnabled: !!multipleChoice,
     multipleChoiceSelectionMode: multipleChoice?.selectionMode || 'single',
     multipleChoiceAnswer: multipleChoice?.correctAnswer ?? '',
@@ -312,8 +290,7 @@ function findSectionCommandBeforeLine(sourceText, lineNumber) {
 function buildQuestionGroupInspectorDraft(block, sourceText) {
   const section = findSectionCommandBeforeLine(sourceText, block?.sourceMeta?.groupLine);
   return {
-    title: htmlToEditorText(block?.content || 'New Question Group'),
-    retriesRequired: Math.max(0, Number.parseInt(block?.retriesRequired, 10) || 0),
+    title: editorText(block?.written?.title, block?.content) || 'New Question Group',
     sectionTitle: section?.title || '',
     sectionTimerEnabled: Number.isFinite(section?.minutes),
     sectionMinutes: Number.isFinite(section?.minutes) ? String(section.minutes) : '',
@@ -324,9 +301,9 @@ function buildAiInspectorDraft(block) {
   return {
     mode: String(block?.mode || 'explain').trim().toLowerCase() || 'explain',
     model: String(block?.model || ''), // '' = first of AI_BLOCK_MODELS
-    title: htmlToEditorText(block?.title || 'AI Coach'),
-    prompt: htmlToEditorText(block?.prompt),
-    guardrail: htmlToEditorText(block?.guardrail),
+    title: editorText(block?.written?.title, block?.title) || 'AI Coach',
+    prompt: editorText(block?.written?.prompt, block?.prompt),
+    guardrail: editorText(block?.written?.guardrail, block?.guardrail),
     contextSources: Array.isArray(block?.contextSources) ? block.contextSources.join(', ') : '',
     inputRows: Number(block?.inputRows) || 4,
   };
@@ -656,7 +633,9 @@ export default function CreatorWorkbenchPage() {
         ? 'Playground'
         : normalizedDraftMode === 'demo'
           ? 'Demo'
-          : 'Group Activity';
+          : normalizedDraftMode === 'practice'
+            ? 'Practice Test'
+            : 'Group Activity';
   const [blocks, setBlocks] = useState([]);
   const [parseIssues, setParseIssues] = useState([]);
   const [fileContents, setFileContents] = useState({});
@@ -675,7 +654,7 @@ export default function CreatorWorkbenchPage() {
   const [sandboxBusy, setSandboxBusy] = useState(false);
   const [trialOpen, setTrialOpen] = useState(false);
   const [trialFixTarget, setTrialFixTarget] = useState(null); // { previewKey, request }
-  const [showAdvanced, setShowAdvanced] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
 
@@ -775,6 +754,8 @@ export default function CreatorWorkbenchPage() {
   const hasMarkupErrors = !markupValidation.valid;
   const firstMarkupError = markupValidation.issues[0] || null;
   const hasUnsavedChanges = !!activity?.id && rawText !== savedSourceText;
+  const activityAiMode = useMemo(() => readAiMode(readActivitySettings(rawText).aiMode), [rawText]);
+  const questionAiMode = readAiMode(questionInspectorDraft?.aiMode);
   const advancedPromptText = useMemo(() => buildAdvancedPromptText(advancedDraft), [advancedDraft]);
   const multipleChoiceValidation = useMemo(() => {
     if (!questionInspectorDraft?.multipleChoiceEnabled) return { errors: [] };
@@ -1391,12 +1372,6 @@ export default function CreatorWorkbenchPage() {
       return;
     }
 
-    const retriesRequired = parseInt(advancedDraft.submit_retries, 10);
-    if (!Number.isFinite(retriesRequired) || retriesRequired < 0) {
-      setError('Enter zero or more submit retries.');
-      return;
-    }
-
     const useTimedSections = isSectionlessDraft ? false : advancedDraft.include_timing;
     const timedSections = useTimedSections
       ? draft.major_sections.map((title) => ({
@@ -1434,7 +1409,6 @@ export default function CreatorWorkbenchPage() {
           major_sections: isSectionlessDraft ? [] : draft.major_sections,
           use_timed_sections: useTimedSections,
           timed_sections: isSectionlessDraft ? [] : timedSections,
-          retries_required: retriesRequired,
           language: markupHeaderValue(advancedDraft.language) || defaultLanguage,
           description: appendAdvancedPrompt(draftDescription, advancedPromptText),
           createdBy: user?.id,
@@ -1448,9 +1422,10 @@ export default function CreatorWorkbenchPage() {
       // server response supplies a different (usually English) header.
       const selectedLanguage = markupHeaderValue(advancedDraft.language) || defaultLanguage;
       const generatedSourceText = data.content_text || '';
-      let sourceText = useLabBoilerplate
-        ? upsertLanguageHeader(labBoilerplateSource, selectedLanguage, defaultLanguage)
-        : upsertLanguageHeader(generatedSourceText, selectedLanguage, defaultLanguage);
+      const sourceText = writeActivitySettings(
+        useLabBoilerplate ? labBoilerplateSource : generatedSourceText,
+        { language: selectedLanguage },
+      );
       if (useLabBoilerplate || sourceText !== generatedSourceText) {
         const sourceRes = await fetch(`${API_BASE_URL}/api/activities/${data.id}/source`, {
           method: 'PUT',
@@ -2490,14 +2465,21 @@ export default function CreatorWorkbenchPage() {
               : activity?.id ? ' · Activity version: not recorded yet' : ''}
           </div>
         </div>
-        <Button
-          ref={tutorialRefs.classLink}
-          variant="outline-secondary"
-          size="sm"
-          onClick={() => requestNavigation(effectiveClassId ? `/class/${effectiveClassId}` : '/manage-classes')}
-        >
-          <ArrowLeft className="me-1" /> Class
-        </Button>
+        <div className="d-flex gap-2">
+          {activity?.id ? (
+            <Button variant="outline-primary" size="sm" onClick={() => setShowSettings(true)}>
+              <GearFill className="me-1" /> Activity settings
+            </Button>
+          ) : null}
+          <Button
+            ref={tutorialRefs.classLink}
+            variant="outline-secondary"
+            size="sm"
+            onClick={() => requestNavigation(effectiveClassId ? `/class/${effectiveClassId}` : '/manage-classes')}
+          >
+            <ArrowLeft className="me-1" /> Class
+          </Button>
+        </div>
       </div>
 
       {notice ? <Alert variant="info" className="py-2 mb-2">{notice}</Alert> : null}
@@ -2528,12 +2510,7 @@ export default function CreatorWorkbenchPage() {
       <div className="creator-shell">
         <section className="creator-left">
           <div className="creator-panel-header d-flex align-items-center justify-content-between">
-            <div className="d-flex align-items-center gap-2">
-              <div className="fw-semibold"><ChatDots className="me-2" />AI Builder</div>
-              <Button size="sm" variant="outline-secondary" onClick={() => setShowAdvanced(true)}>
-                Advanced
-              </Button>
-            </div>
+            <div className="fw-semibold"><ChatDots className="me-2" />AI Builder</div>
             {activity?.id ? (
               <div className="d-flex align-items-center gap-2">
                 <Badge bg={isAssignmentDraft ? 'success' : isTestDraft ? 'warning' : 'secondary'} text={isTestDraft ? 'dark' : undefined}>
@@ -2660,6 +2637,40 @@ export default function CreatorWorkbenchPage() {
                     </div>
                   </>
                 ) : null}
+
+                <div className="row g-2 mb-2">
+                  <div className="col-6">
+                    <Form.Group controlId="draft-language">
+                      <Form.Label>Language</Form.Label>
+                      <Form.Control
+                        value={advancedDraft.language}
+                        placeholder={defaultLanguage}
+                        onChange={(event) => setAdvancedDraft((prev) => ({ ...prev, language: event.target.value }))}
+                      />
+                    </Form.Group>
+                  </div>
+                  <div className="col-6">
+                    <Form.Group controlId="draft-difficulty">
+                      <Form.Label>Difficulty</Form.Label>
+                      <Form.Select
+                        value={advancedDraft.difficulty}
+                        onChange={(event) => setAdvancedDraft((prev) => ({ ...prev, difficulty: event.target.value }))}
+                      >
+                        <option value="easy">Easy</option>
+                        <option value="medium">Medium</option>
+                        <option value="challenging">Challenging</option>
+                      </Form.Select>
+                    </Form.Group>
+                  </div>
+                </div>
+                <Form.Check
+                  className="mb-3"
+                  type="checkbox"
+                  id="draft-include-info"
+                  label="Include info boxes"
+                  checked={advancedDraft.include_info}
+                  onChange={(event) => setAdvancedDraft((prev) => ({ ...prev, include_info: event.target.checked }))}
+                />
 
                 <Form.Group className="mb-3" ref={tutorialRefs.brief}>
                   <Form.Label>Activity Description</Form.Label>
@@ -2951,9 +2962,6 @@ export default function CreatorWorkbenchPage() {
                           <>
                             <div className="text-muted small mb-3 d-flex flex-wrap align-items-center gap-2">
                               <span>Group {selectedQuestionGroupBlock.groupId}</span>
-                              <Badge bg="light" text="dark" className="border">
-                                Retries: {Math.max(0, Number.parseInt(questionGroupInspectorDraft?.retriesRequired, 10) || 0)}
-                              </Badge>
                             </div>
 
                             <Form.Group className="mb-3">
@@ -2963,20 +2971,7 @@ export default function CreatorWorkbenchPage() {
                                 disabled={!questionGroupInspectorDraft || !!proposal}
                                 onChange={(event) => setQuestionGroupInspectorDraft((prev) => ({ ...(prev || {}), title: event.target.value }))}
                               />
-                            </Form.Group>
-
-                            <Form.Group className="mb-3">
-                              <Form.Label>Retries Required</Form.Label>
-                              <Form.Control
-                                type="number"
-                                min="0"
-                                value={questionGroupInspectorDraft?.retriesRequired ?? 0}
-                                disabled={!questionGroupInspectorDraft || !!proposal}
-                                onChange={(event) => setQuestionGroupInspectorDraft((prev) => ({ ...(prev || {}), retriesRequired: event.target.value }))}
-                              />
-                              {!selectedQuestionGroupBlock?.sourceMeta?.retriesLine ? (
-                                <div className="text-muted small mt-1">Applying will add a group-level `\\retries` line.</div>
-                              ) : null}
+                              <SettingNote tag="questiongroup">Students see it above the questions.</SettingNote>
                             </Form.Group>
 
                             <div className="border-top pt-3 mb-3">
@@ -3006,9 +3001,10 @@ export default function CreatorWorkbenchPage() {
                                   />
                                 </Form.Group>
                               ) : null}
-                              <div className="text-muted small mt-2">
-                                This timer belongs to the section. Groups under the same section share it; Try Changes updates the browser copy only.
-                              </div>
+                              <SettingNote tag="section{Title}{minutes}">
+                                The time belongs to the section, and its question groups share it. In a group activity it
+                                decides when a group may go on. Default: five minutes for each question group.
+                              </SettingNote>
                             </div>
 
                             <div className="d-flex gap-2">
@@ -3269,9 +3265,7 @@ export default function CreatorWorkbenchPage() {
                                 disabled={!questionInspectorDraft || !!proposal}
                                 onChange={(event) => setQuestionInspectorDraft((prev) => ({ ...(prev || {}), sampleResponse: event.target.value }))}
                               />
-                              {!selectedQuestionBlock?.sourceMeta?.sampleLines?.[0] ? (
-                                <div className="text-muted small mt-1">Applying will add a new `\\sampleresponses` line to this question.</div>
-                              ) : null}
+                              <SettingNote tag="sampleresponses">A good answer. The AI looks for its main ideas. Students can open it in the review. Default: not set.</SettingNote>
                             </Form.Group>
 
                             <Form.Group className="mb-3">
@@ -3283,9 +3277,7 @@ export default function CreatorWorkbenchPage() {
                                 disabled={!questionInspectorDraft || !!proposal}
                                 onChange={(event) => setQuestionInspectorDraft((prev) => ({ ...(prev || {}), feedbackPrompt: event.target.value }))}
                               />
-                              {!selectedQuestionBlock?.sourceMeta?.feedbackLines?.[0] ? (
-                                <div className="text-muted small mt-1">Applying will add a new `\\feedbackprompt` line to this question.</div>
-                              ) : null}
+                              <SettingNote tag="feedbackprompt">Name the ideas that matter most, or write none to keep the AI out of this question. Default: not set.</SettingNote>
                             </Form.Group>
 
                             <Form.Group className="mb-3">
@@ -3297,9 +3289,7 @@ export default function CreatorWorkbenchPage() {
                                 disabled={!questionInspectorDraft || !!proposal}
                                 onChange={(event) => setQuestionInspectorDraft((prev) => ({ ...(prev || {}), followupPrompt: event.target.value }))}
                               />
-                              {!selectedQuestionBlock?.sourceMeta?.followupLines?.[0] ? (
-                                <div className="text-muted small mt-1">Applying will add a new `\\followupprompt` line to this question.</div>
-                              ) : null}
+                              <SettingNote tag="followupprompt">A question the AI may ask next, or none to keep the AI out of this question. Default: not set.</SettingNote>
                             </Form.Group>
 
                             <Form.Group className="mb-3">
@@ -3314,8 +3304,60 @@ export default function CreatorWorkbenchPage() {
                                   <option key={value} value={value}>{label}</option>
                                 ))}
                               </Form.Select>
-                              <div className="text-muted small mt-1">Used only by Research Statistics; students never see it.</div>
+                              <SettingNote tag="questiontype">Used only by Research Statistics; students never see it.</SettingNote>
                             </Form.Group>
+
+                            <Form.Group className="mb-3" controlId="question-thinking">
+                              <Form.Label>Kind of Thinking (research)</Form.Label>
+                              <Form.Select
+                                value={questionInspectorDraft?.cognitiveTag || ''}
+                                disabled={!questionInspectorDraft || !!proposal}
+                                onChange={(event) => setQuestionInspectorDraft((prev) => ({ ...(prev || {}), cognitiveTag: event.target.value }))}
+                              >
+                                <option value="">Not set</option>
+                                {COGNITIVE_TAG_OPTIONS.map(([value, label]) => (
+                                  <option key={value} value={value}>{label}</option>
+                                ))}
+                              </Form.Select>
+                              <SettingNote tag="cognitivetag">Used only by Research Statistics; students never see it.</SettingNote>
+                            </Form.Group>
+
+                            {normalizedDraftMode === 'group' ? (
+                              <div className="border-top pt-3 mb-3">
+                                <div className="fw-semibold mb-1">Feedback</div>
+                                <div className="text-muted small mb-2">
+                                  Questions in a group are checked together, so these two count for the whole question group.
+                                </div>
+                                <Form.Group className="mb-3" controlId="question-praise">
+                                  <Form.Label>Praise well-reasoned answers</Form.Label>
+                                  <Form.Select
+                                    value={questionAiMode.praise}
+                                    disabled={!questionInspectorDraft || !!proposal}
+                                    onChange={(event) => setQuestionInspectorDraft((prev) => ({ ...(prev || {}), aiMode: writeAiMode(prev?.aiMode, { praise: event.target.value }) }))}
+                                  >
+                                    <option value="">Same as the activity ({activityAiMode.praise === 'off' ? 'off' : 'on'})</option>
+                                    <option value="on">On</option>
+                                    <option value="off">Off</option>
+                                  </Form.Select>
+                                  <SettingNote tag={`aimode{${questionAiMode.praise === 'off' ? 'no-positive' : 'positive'}}`}>
+                                    One short sentence about what was good.
+                                  </SettingNote>
+                                </Form.Group>
+                                <Form.Check
+                                  type="switch"
+                                  id="question-lenient"
+                                  label="Lighter check"
+                                  checked={questionAiMode.lenient || activityAiMode.lenient}
+                                  disabled={!questionInspectorDraft || !!proposal || activityAiMode.lenient}
+                                  onChange={(event) => setQuestionInspectorDraft((prev) => ({ ...(prev || {}), aiMode: writeAiMode(prev?.aiMode, { lenient: event.target.checked }) }))}
+                                />
+                                <SettingNote tag="aimode{lenient}">
+                                  {activityAiMode.lenient
+                                    ? 'Already on for the whole activity.'
+                                    : 'Only the most central idea is needed. Default: off.'}
+                                </SettingNote>
+                              </div>
+                            ) : null}
 
                             <div className="border-top mt-3 pt-3 mb-3">
                               <div className="fw-semibold mb-2">Scoring Rubric</div>
@@ -3507,9 +3549,19 @@ export default function CreatorWorkbenchPage() {
                                   </Button>
                                 )}
                               </div>
-                              <div className="text-muted small mt-1">
-                                Written responses are optional for code questions. Leave this blank to omit them; Try Changes updates the browser copy only.
-                              </div>
+                              <SettingNote tag="textresponse">
+                                The height of the answer box. Leave it blank for no written answer, as in a code question.
+                              </SettingNote>
+                              <Form.Check
+                                className="mt-3"
+                                type="switch"
+                                id="question-ask-questions"
+                                label="Students write questions, not answers"
+                                checked={questionInspectorDraft?.responseMode === 'questions'}
+                                disabled={!questionInspectorDraft || !!proposal}
+                                onChange={(event) => setQuestionInspectorDraft((prev) => ({ ...(prev || {}), responseMode: event.target.checked ? 'questions' : 'answer' }))}
+                              />
+                              <SettingNote tag="responsemode{questions}">For example, questions to ask a patient. Default: off.</SettingNote>
                             </Form.Group>
                             ) : null}
 
@@ -3756,88 +3808,14 @@ export default function CreatorWorkbenchPage() {
         </Modal.Body>
       </Modal>
 
-      <Modal show={showAdvanced} onHide={() => setShowAdvanced(false)} centered>
-        <Modal.Header closeButton>
-          <Modal.Title>Advanced</Modal.Title>
-        </Modal.Header>
-        <Modal.Body>
-          <p className="text-muted small mb-3">
-            These settings guide this draft. Section timers are set in the main Create Activity form.
-          </p>
-
-          <Form.Group className="mb-3">
-            <Form.Label>Language</Form.Label>
-            <Form.Control
-              value={advancedDraft.language}
-              onChange={(event) => setAdvancedDraft((prev) => ({ ...prev, language: event.target.value }))}
-              placeholder={defaultLanguage}
-            />
-            <Form.Text className="text-muted">
-              Leave blank to use this server's default ({defaultLanguage}). Setting it
-              writes \language&#123;…&#125; into the activity, which overrides the default.
-            </Form.Text>
-          </Form.Group>
-
-          <Form.Group className="mb-3">
-            <Form.Label>Submit Retries</Form.Label>
-            <Form.Control
-              type="number"
-              min="0"
-              value={advancedDraft.submit_retries}
-              onChange={(event) => setAdvancedDraft((prev) => ({ ...prev, submit_retries: event.target.value }))}
-            />
-          </Form.Group>
-
-          <Form.Check
-            className="mb-3"
-            type="checkbox"
-            id="advanced-include-info"
-            label="Include info boxes"
-            checked={advancedDraft.include_info}
-            onChange={(event) => setAdvancedDraft((prev) => ({ ...prev, include_info: event.target.checked }))}
-          />
-
-          <Form.Group>
-            <Form.Label>Difficulty</Form.Label>
-            <Form.Select
-              value={advancedDraft.difficulty}
-              onChange={(event) => setAdvancedDraft((prev) => ({ ...prev, difficulty: event.target.value }))}
-            >
-              <option value="easy">Easy</option>
-              <option value="medium">Medium</option>
-              <option value="challenging">Challenging</option>
-            </Form.Select>
-          </Form.Group>
-        </Modal.Body>
-        <Modal.Footer>
-          {activity?.id ? (
-            <Button
-              variant="primary"
-              disabled={!!proposal || editLockedByAnotherUser}
-              onClick={() => {
-                setShowAdvanced(false);
-                // Language and retries are markup headers, so set them
-                // directly. This used to ask a model to rewrite the whole
-                // activity "applying the advanced settings", which risked the
-                // entire document to change two lines.
-                const withLanguage = upsertLanguageHeader(rawText, advancedDraft.language, defaultLanguage);
-                const next = upsertRetriesHeader(withLanguage, advancedDraft.submit_retries);
-                if (next === rawText) {
-                  setNotice('Language and retries already match these settings.');
-                  setTimeout(() => setNotice(''), 4000);
-                  return;
-                }
-                applyVisualSource(next, 'applying advanced settings');
-                setNotice('Language and retries updated. Difficulty and info boxes guide new drafts only.');
-                setTimeout(() => setNotice(''), 6000);
-              }}
-            >
-              <PencilSquare className="me-1" /> Apply to Draft
-            </Button>
-          ) : null}
-          <Button variant="secondary" onClick={() => setShowAdvanced(false)}>Close</Button>
-        </Modal.Footer>
-      </Modal>
+      <ActivitySettingsModal
+        show={showSettings}
+        onHide={() => setShowSettings(false)}
+        sourceText={rawText}
+        defaultLanguage={defaultLanguage}
+        readOnly={!!proposal || editLockedByAnotherUser}
+        onApply={(next) => applyVisualSource(next, 'changing the activity settings')}
+      />
       <Modal show={showIssuesModal} onHide={() => setShowIssuesModal(false)} size="lg" centered scrollable>
         <Modal.Header closeButton>
           <Modal.Title>

@@ -47,6 +47,17 @@ All interactive content must appear inside a `\questiongroup`.
 | `\test` | Marks activity as graded assessment | `\test` |
 | `\section{...}` | Structural heading (non-interactive) | `\section{Introduction}` |
 
+### Setting tags in the editor
+
+These tags can also be set in the visual editor, which shows the tag each control
+writes. Tags typed by hand show up in the same controls.
+
+| Where | Settings |
+|-------|----------|
+| **Activity settings**, at the top of the editor | `\mode`, `\language`, `\studentlevel`, `\activitycontext`, `\aicodeguidance`, `\aimode` |
+| Panel of a selected question group | title, section minutes |
+| Panel of a selected question | `\sampleresponses`, `\feedbackprompt`, `\followupprompt`, `\questiontype`, `\cognitivetag`, `\aimode`, `\score`, `\multiplechoice`, `\textresponse`, `\responsemode` |
+
 Notes:
 
 - If no mode is set, the activity runs as `\mode{group}`.
@@ -103,6 +114,7 @@ All answerable items (`\question`, `\textresponse`, code blocks, file blocks) mu
 | `\multiplechoice{multiple}` | Begins an ungraded “select all that apply” survey block | `\multiplechoice{multiple}` |
 | `\choice{value}` | Adds a choice to a multiple-choice block | `\choice{Writing code}` |
 | `\questiontype{...}` | Optional research category for statistics; never changes behavior. One of `code_writing`, `code_reading`, `output_prediction`, `debugging`, `conceptual_explanation`, `application_problem_solving`, `reflection`, `other`. Untagged questions count as `unknown`. | `\questiontype{debugging}` |
+| `\cognitivetag{...}` | Optional research category for the kind of thinking; never changes behavior. One of `conceptual`, `mechanistic`, `applied`, `evaluative`, `other`. | `\cognitivetag{applied}` |
 
 Every `\question` must explicitly end with `\endquestion`.
 

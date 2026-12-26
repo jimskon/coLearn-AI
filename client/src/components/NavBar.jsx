@@ -5,6 +5,7 @@ import { useUser } from '../context/UserContext';
 import { API_BASE_URL } from '../config';
 import { Modal } from 'react-bootstrap';
 import { FaUserFriends } from 'react-icons/fa';
+import { lastClass } from '../utils/classPages';
 
 // ✅ Map short roles to full names
 const roleLabels = {
@@ -23,6 +24,7 @@ export default function NavBar({ bgColor = "dark", fixed = false, statusText = "
   const isDemoSession = Boolean(user?.demo_mode);
 
   const navigate = useNavigate();
+  const last = user ? lastClass(user.id) : null;
 
   const [showParticipants, setShowParticipants] = useState(false);
 
@@ -77,6 +79,15 @@ export default function NavBar({ bgColor = "dark", fixed = false, statusText = "
             <Nav className="me-auto flex-row gap-3">
               {user && (
                 <>
+                  <Nav.Link
+                    as={Link}
+                    to={last ? `/classes/${last.id}` : '/classes'}
+                    className="px-2 text-truncate"
+                    style={{ maxWidth: 240 }}
+                    title={last ? `Back to ${last.name}` : undefined}
+                  >
+                    {last ? `‹ ${last.name}` : 'Classes'}
+                  </Nav.Link>
                   <Nav.Link as={Link} to="/dashboard" className="px-2">
                     Dashboard
                   </Nav.Link>

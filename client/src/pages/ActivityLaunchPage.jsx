@@ -51,7 +51,7 @@ export default function ActivityLaunchPage() {
         <Alert variant="danger">
           <Alert.Heading>Unable to open activity</Alert.Heading>
           <p className="mb-2">{error}</p>
-          <Link to="/dashboard">Go to Dashboard</Link>
+          <Link to="/classes">Go to your classes</Link>
         </Alert>
       ) : (
         <div className="d-flex align-items-center gap-2">

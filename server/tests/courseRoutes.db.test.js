@@ -30,10 +30,13 @@ async function cleanupCreatedRows() {
 
   if (courseIds.length) {
     await db.query(`DELETE FROM course_enrollments WHERE course_id IN (?)`, [courseIds]);
+    await db.query(`DELETE FROM group_members WHERE activity_instance_id IN
+      (SELECT id FROM activity_instances WHERE course_id IN (?))`, [courseIds]);
     await db.query(`DELETE FROM activity_instances WHERE course_id IN (?)`, [courseIds]);
     await db.query(`DELETE FROM courses WHERE id IN (?)`, [courseIds]);
   }
   if (classIds.length) {
+    await db.query(`DELETE FROM pogil_activities WHERE class_id IN (?)`, [classIds]);
     await db.query(`DELETE FROM pogil_classes WHERE id IN (?)`, [classIds]);
   }
   if (userIds.length) {
@@ -309,4 +312,100 @@ test('non-owner cannot delete a course, but owner can delete it', async () => {
   const info = await requestJson(instructor, `/api/courses/${courseId}/info`);
   assert.equal(info.status, 404);
   assert.deepEqual(info.body, { error: 'Instance not found' });
+});
+
+async function addActivity(classId, title, mode, order) {
+  const [result] = await db.query(
+    `INSERT INTO pogil_activities (name, title, source_type, content_text, class_id, order_index)
+     VALUES (?, ?, 'local', ?, ?, ?)`,
+    [uniqueValue('act'), title, `\\title{${title}}\n\\mode{${mode}}\n`, classId, order]
+  );
+  return result.insertId;
+}
+
+async function addRun(courseId, activityId, groupNumber, students, fields = {}) {
+  const row = { course_id: courseId, activity_id: activityId, group_number: groupNumber, ...fields };
+  const [result] = await db.query('INSERT INTO activity_instances SET ?', [row]);
+  for (const student of students) {
+    await db.query(
+      'INSERT INTO group_members (activity_instance_id, student_id, role) VALUES (?, ?, ?)',
+      [result.insertId, student.id, 'analyst']
+    );
+  }
+  return result.insertId;
+}
+
+test('the class pages show staff the counts and students only their own work', async () => {
+  const instructor = await createUser('instructor');
+  const outsider = await createUser('student');
+  const [ana, ben] = [await createUser('student'), await createUser('student')];
+  const classId = await createClassRecord();
+  const courseId = await createCourse({ instructor, classId });
+  for (const s of [ana, ben]) {
+    await db.query('INSERT INTO course_enrollments (course_id, student_id) VALUES (?, ?)', [courseId, s.id]);
+  }
+
+  const group = await addActivity(classId, 'Loops', 'group', 1);
+  const quiz = await addActivity(classId, 'Quiz', 'test', 2);
+  const practice = await addActivity(classId, 'Practice', 'practice', 3);
+  const unused = await addActivity(classId, 'Not set up', 'group', 4);
+  const hidden = await addActivity(classId, 'Hidden', 'group', 5);
+
+  const groupRun = await addRun(courseId, group, 4, [ana, ben],
+    { progress_status: 'in_progress', completed_groups: 2, total_groups: 5 });
+  await addRun(courseId, group, 0, [instructor], { progress_status: 'completed' }); // sandbox: not counted
+  const handedIn = { progress_status: 'completed', submitted_at: '2026-12-01 10:00:00', points_earned: 9, points_possible: 10 };
+  await addRun(courseId, quiz, 1, [ana], { ...handedIn, review_complete: 1 });
+  await addRun(courseId, quiz, 2, [ben], handedIn);
+  await addRun(courseId, practice, 1, [ana], handedIn);
+  await addRun(courseId, hidden, 1, [ana], { hidden: 1 });
+
+  const mine = await requestJson(instructor, '/api/courses/mine');
+  assert.equal(mine.status, 200);
+  assert.equal(mine.body.length, 1);
+  assert.equal(mine.body[0].my_role, 'instructor');
+  assert.equal(mine.body[0].student_count, 2);
+  assert.equal(mine.body[0].to_review, 1, 'neither reviewed nor practice work waits for review');
+  assert.equal(mine.body[0].can_edit, true);
+
+  const staff = await requestJson(instructor, `/api/courses/${courseId}/overview`);
+  assert.equal(staff.status, 200);
+  const staffRow = (id) => staff.body.activities.find((a) => a.activity_id === id);
+  assert.equal(staff.body.activities.length, 5);
+  assert.equal(staffRow(group).counts.runs, 1);
+  assert.equal(staffRow(group).counts.working, 1);
+  assert.equal(staffRow(group).counts.finished, 0);
+  assert.equal(staffRow(quiz).counts.submitted, 2);
+  assert.equal(staffRow(quiz).counts.to_review, 1);
+  assert.equal(staffRow(practice).authored_mode, 'practice');
+  assert.equal(staffRow(practice).counts.to_review, 0);
+  assert.equal(staffRow(unused).counts, null);
+  assert.equal(staffRow(hidden).hidden, true);
+
+  const anaMine = await requestJson(ana, '/api/courses/mine');
+  assert.equal(anaMine.body[0].my_role, 'student');
+  for (const field of ['code', 'student_count', 'to_review', 'can_edit']) {
+    assert.ok(!(field in anaMine.body[0]), `${field} is only for staff`);
+  }
+
+  const anaView = await requestJson(ana, `/api/courses/${courseId}/overview`);
+  assert.deepEqual(anaView.body.activities.map((a) => a.title), ['Loops', 'Quiz', 'Practice']);
+  const loops = anaView.body.activities[0];
+  assert.equal(loops.instance_id, groupRun);
+  assert.equal(loops.student_status, 'in_progress');
+  assert.deepEqual(
+    [loops.run.group_number, loops.run.members, loops.run.role, loops.run.completed_groups, loops.run.total_groups],
+    [4, 2, 'analyst', 2, 5]
+  );
+  assert.ok(!('counts' in loops));
+  assert.deepEqual(anaView.body.activities[1].run.score, { earned: 9, possible: 10 });
+
+  const benView = await requestJson(ben, `/api/courses/${courseId}/overview`);
+  const benQuiz = benView.body.activities.find((a) => a.activity_id === quiz);
+  assert.equal(benQuiz.run.submitted, true);
+  assert.equal(benQuiz.run.score, null, 'no score before the instructor has reviewed it');
+  assert.ok(!JSON.stringify(benView.body).includes('points'));
+
+  assert.deepEqual((await requestJson(outsider, '/api/courses/mine')).body, []);
+  assert.equal((await requestJson(outsider, `/api/courses/${courseId}/overview`)).status, 403);
 });

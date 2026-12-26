@@ -13,7 +13,7 @@ const statusColor = {
   not_started: 'lightgray'
 };
 
-export default function ManageCourseProgressPage() {
+export default function ManageCourseProgressPage({ embedded = false }) {
   const { courseId } = useParams();
   const { user } = useUser();
   const [students, setStudents] = useState([]);
@@ -128,7 +128,7 @@ export default function ManageCourseProgressPage() {
           ))}
         </tbody>
       </Table>
-      <Button onClick={() => navigate(-1)}>Back</Button>
+      {!embedded && <Button onClick={() => navigate(-1)}>Back</Button>}
     </Container>
   );
 }

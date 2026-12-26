@@ -75,7 +75,7 @@ const STATUS_LABELS = {
     duplicate: 'Duplicate in file',
 };
 
-export default function ManageCourseStudentsPage() {
+export default function ManageCourseStudentsPage({ embedded = false }) {
     const { courseId } = useParams();
     const { user } = useUser();
     const [students, setStudents] = useState([]);
@@ -334,7 +334,7 @@ export default function ManageCourseStudentsPage() {
                 </>
             )}
 
-            <Button variant="secondary" onClick={() => navigate(-1)}>Back</Button>
+            {!embedded && <Button variant="secondary" onClick={() => navigate(-1)}>Back</Button>}
         </Container>
     );
 }

@@ -1,6 +1,7 @@
 const express = require("express");
 const router = express.Router();
 const controller = require("./controller");
+const overview = require("./overview");
 const requireAuth = require("../middleware/requireAuth");
 const {
   requireRealStaff,
@@ -18,6 +19,9 @@ const member = requireCourseMember();
 
 // 🔹 User-specific enrollments MUST come before generic "/:courseId/..." routes
 router.get("/user/:userId/enrollments", requireSelf((req) => req.params.userId), controller.getUserEnrollments);
+
+// The classes the signed-in user teaches or has joined (class picker)
+router.get("/mine", overview.getMyCourses);
 
 // Get all courses
 router.get("/", controller.getAllCourses);
@@ -40,6 +44,9 @@ router.get(
   manager,
   controller.getGroupsConfigForActivity
 );
+
+// One class with its activities, as the signed-in user sees them (class page)
+router.get("/:courseId/overview", member, overview.getCourseOverview);
 
 // Get activities for a course
 router.get("/:courseId/activities", member, controller.getCourseActivities);

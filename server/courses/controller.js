@@ -259,131 +259,122 @@ async function deleteCourse(req, res) {
   }
 }
 
-// GET activities for a course, with student instance info
-// GET activities for a course, returning one row per activity_instance (i.e. per group)
-async function getCourseActivities(req, res) {
-  const { courseId } = req.params;
-  const userId = req.user?.id;
-
-  console.log("🔍 getCourseActivities for course:", courseId, "and user:", userId);
+// The class library's activities as this user sees them in one course. Used by
+// the activities page and by the class page (overview.js).
+async function listCourseActivities(courseId, user) {
+  const userId = user.id;
+  const role = user.role;
   try { await ensureEndedAtSchema(); } catch (err) { console.error('ended_at schema:', err); }
 
-  if (!userId) {
-    return res.status(401).json({ error: "Unauthorized" });
-  }
-
-  try {
-    const role = req.user?.role;
-
-    // Students are filtered after activity type inference so demos remain visible
-    // even before they have any instances/groups.
-    const studentHaving = '';
-    const [rows] = await db.query(
-      `
+  // Students are filtered after activity type inference so demos remain visible
+  // even before they have any instances/groups.
+  const studentHaving = '';
+  const [rows] = await db.query(
+    `
   SELECT 
-    a.id AS activity_id,
-    a.name AS activity_name,
-    a.title AS activity_title,
-    a.order_index AS activity_index,
-    a.is_test AS is_test,
-    a.sheet_url AS sheet_url,
-    a.source_type AS source_type,
-    a.content_text AS content_text,
-    COALESCE(pc.demo_mode, 0) AS class_demo_mode,
+  a.id AS activity_id,
+  a.name AS activity_name,
+  a.title AS activity_title,
+  a.order_index AS activity_index,
+  a.is_test AS is_test,
+  a.sheet_url AS sheet_url,
+  a.source_type AS source_type,
+  a.content_text AS content_text,
+  COALESCE(pc.demo_mode, 0) AS class_demo_mode,
 
-    -- instance id
-    (
-      SELECT ai2.id
-      FROM activity_instances ai2
-      JOIN group_members gm ON gm.activity_instance_id = ai2.id
-      WHERE ai2.activity_id = a.id
-        AND ai2.course_id = c.id
-        AND COALESCE(ai2.group_number, 1) <> 0
-        AND gm.student_id = ?
-      LIMIT 1
-    ) AS instance_id,
+  -- instance id
+  (
+    SELECT ai2.id
+    FROM activity_instances ai2
+    JOIN group_members gm ON gm.activity_instance_id = ai2.id
+    WHERE ai2.activity_id = a.id
+      AND ai2.course_id = c.id
+      AND COALESCE(ai2.group_number, 1) <> 0
+      AND gm.student_id = ?
+    LIMIT 1
+  ) AS instance_id,
 
-    -- submitted_at
-    (
-      SELECT ai2.submitted_at
-      FROM activity_instances ai2
-      JOIN group_members gm ON gm.activity_instance_id = ai2.id
-      WHERE ai2.activity_id = a.id
-        AND ai2.course_id = c.id
-        AND COALESCE(ai2.group_number, 1) <> 0
-        AND gm.student_id = ?
-      LIMIT 1
-    ) AS submitted_at,
+  -- submitted_at
+  (
+    SELECT ai2.submitted_at
+    FROM activity_instances ai2
+    JOIN group_members gm ON gm.activity_instance_id = ai2.id
+    WHERE ai2.activity_id = a.id
+      AND ai2.course_id = c.id
+      AND COALESCE(ai2.group_number, 1) <> 0
+      AND gm.student_id = ?
+    LIMIT 1
+  ) AS submitted_at,
 
-    -- instance_status (keep for now, but no longer primary)
-    (
-      SELECT ai2.status
-      FROM activity_instances ai2
-      JOIN group_members gm ON gm.activity_instance_id = ai2.id
-      WHERE ai2.activity_id = a.id
-        AND ai2.course_id = c.id
-        AND COALESCE(ai2.group_number, 1) <> 0
-        AND gm.student_id = ?
-      LIMIT 1
-    ) AS instance_status,
+  -- instance_status (keep for now, but no longer primary)
+  (
+    SELECT ai2.status
+    FROM activity_instances ai2
+    JOIN group_members gm ON gm.activity_instance_id = ai2.id
+    WHERE ai2.activity_id = a.id
+      AND ai2.course_id = c.id
+      AND COALESCE(ai2.group_number, 1) <> 0
+      AND gm.student_id = ?
+    LIMIT 1
+  ) AS instance_status,
 
-    -- 🔥 NEW: progress_status (source of truth)
-    (
-      SELECT ai2.progress_status
-      FROM activity_instances ai2
-      JOIN group_members gm ON gm.activity_instance_id = ai2.id
-      WHERE ai2.activity_id = a.id
-        AND ai2.course_id = c.id
-        AND COALESCE(ai2.group_number, 1) <> 0
-        AND gm.student_id = ?
-      LIMIT 1
-    ) AS progress_status,
+  -- 🔥 NEW: progress_status (source of truth)
+  (
+    SELECT ai2.progress_status
+    FROM activity_instances ai2
+    JOIN group_members gm ON gm.activity_instance_id = ai2.id
+    WHERE ai2.activity_id = a.id
+      AND ai2.course_id = c.id
+      AND COALESCE(ai2.group_number, 1) <> 0
+      AND gm.student_id = ?
+    LIMIT 1
+  ) AS progress_status,
 
-    -- 🔥 NEW: completed_groups
-    (
-      SELECT ai2.completed_groups
-      FROM activity_instances ai2
-      JOIN group_members gm ON gm.activity_instance_id = ai2.id
-      WHERE ai2.activity_id = a.id
-        AND ai2.course_id = c.id
-        AND COALESCE(ai2.group_number, 1) <> 0
-        AND gm.student_id = ?
-      LIMIT 1
-    ) AS completed_groups,
+  -- 🔥 NEW: completed_groups
+  (
+    SELECT ai2.completed_groups
+    FROM activity_instances ai2
+    JOIN group_members gm ON gm.activity_instance_id = ai2.id
+    WHERE ai2.activity_id = a.id
+      AND ai2.course_id = c.id
+      AND COALESCE(ai2.group_number, 1) <> 0
+      AND gm.student_id = ?
+    LIMIT 1
+  ) AS completed_groups,
 
-    -- 🔥 NEW: total_groups
-    (
-      SELECT ai2.total_groups
-      FROM activity_instances ai2
-      JOIN group_members gm ON gm.activity_instance_id = ai2.id
-      WHERE ai2.activity_id = a.id
-        AND ai2.course_id = c.id
-        AND COALESCE(ai2.group_number, 1) <> 0
-        AND gm.student_id = ?
-      LIMIT 1
-    ) AS total_groups,
+  -- 🔥 NEW: total_groups
+  (
+    SELECT ai2.total_groups
+    FROM activity_instances ai2
+    JOIN group_members gm ON gm.activity_instance_id = ai2.id
+    WHERE ai2.activity_id = a.id
+      AND ai2.course_id = c.id
+      AND COALESCE(ai2.group_number, 1) <> 0
+      AND gm.student_id = ?
+    LIMIT 1
+  ) AS total_groups,
 
-    -- Ended - incomplete (everyone left before finishing; research/autoEnd.js)
-    (
-      SELECT ai2.ended_at
-      FROM activity_instances ai2
-      JOIN group_members gm ON gm.activity_instance_id = ai2.id
-      WHERE ai2.activity_id = a.id
-        AND ai2.course_id = c.id
-        AND COALESCE(ai2.group_number, 1) <> 0
-        AND gm.student_id = ?
-      LIMIT 1
-    ) AS ended_at,
+  -- Ended - incomplete (everyone left before finishing; research/autoEnd.js)
+  (
+    SELECT ai2.ended_at
+    FROM activity_instances ai2
+    JOIN group_members gm ON gm.activity_instance_id = ai2.id
+    WHERE ai2.activity_id = a.id
+      AND ai2.course_id = c.id
+      AND COALESCE(ai2.group_number, 1) <> 0
+      AND gm.student_id = ?
+    LIMIT 1
+  ) AS ended_at,
 
-    COUNT(ai.id) AS group_count,
-    MAX(ai.status = 'in_progress') AS is_ready,
-    MAX(COALESCE(ai.hidden, 0)) AS hidden
+  COUNT(ai.id) AS group_count,
+  MAX(ai.status = 'in_progress') AS is_ready,
+  MAX(COALESCE(ai.hidden, 0)) AS hidden
 
   FROM pogil_activities a
   JOIN courses c ON a.class_id = c.class_id
   LEFT JOIN pogil_classes pc ON pc.id = c.class_id
   LEFT JOIN activity_instances ai
-    ON ai.activity_id = a.id
+  ON ai.activity_id = a.id
    AND ai.course_id = c.id
    AND COALESCE(ai.group_number, 1) <> 0
   WHERE c.id = ?
@@ -391,79 +382,88 @@ async function getCourseActivities(req, res) {
   ${studentHaving}
   ORDER BY a.order_index ASC
   `,
-      [
-        userId, // instance_id
-        userId, // submitted_at
-        userId, // instance_status
-        userId, // progress_status
-        userId, // completed_groups
-        userId, // total_groups
-        userId, // ended_at
-        courseId
-      ]
-    );
+    [
+      userId, // instance_id
+      userId, // submitted_at
+      userId, // instance_status
+      userId, // progress_status
+      userId, // completed_groups
+      userId, // total_groups
+      userId, // ended_at
+      courseId
+    ]
+  );
 
-    const activities = await Promise.all(rows.map(async (row) => {
-      const activityType = await inferActivityTypeFromActivity(row);
-      const authoredMode = await inferAuthoredModeFromActivity(row);
-      const isTest = activityType === 'test';
-      const is_test = row.is_test; // 1 / 0 / null
-      const status = (row.progress_status || '').toLowerCase();
-      const tg = Number(row.total_groups || 0);
-      const cg = Number(row.completed_groups || 0);
+  const activities = await Promise.all(rows.map(async (row) => {
+    const activityType = await inferActivityTypeFromActivity(row);
+    const authoredMode = await inferAuthoredModeFromActivity(row);
+    const isTest = activityType === 'test';
+    const is_test = row.is_test; // 1 / 0 / null
+    const status = (row.progress_status || '').toLowerCase();
+    const tg = Number(row.total_groups || 0);
+    const cg = Number(row.completed_groups || 0);
 
-      let student_status = 'not_started';
+    let student_status = 'not_started';
 
-      if (status === 'completed' || (tg > 0 && cg >= tg)) {
-        student_status = 'complete';
-      } else if (row.ended_at) {
-        student_status = 'ended';
-      } else if (status === 'not_started' || (!status && cg === 0)) {
-        student_status = 'not_started';
-      } else {
-        student_status = 'in_progress';
-      }
-      const isComplete = student_status === 'complete';
+    if (status === 'completed' || (tg > 0 && cg >= tg)) {
+      student_status = 'complete';
+    } else if (row.ended_at) {
+      student_status = 'ended';
+    } else if (status === 'not_started' || (!status && cg === 0)) {
+      student_status = 'not_started';
+    } else {
+      student_status = 'in_progress';
+    }
+    const isComplete = student_status === 'complete';
 
-      return {
-        activity_id: row.activity_id,
-        activity_name: row.activity_name,
-        title: row.activity_title || row.activity_name,
-        order_index: row.activity_index,
+    return {
+      activity_id: row.activity_id,
+      activity_name: row.activity_name,
+      title: row.activity_title || row.activity_name,
+      order_index: row.activity_index,
 
-        is_test,
-        activity_type: activityType,
-        authored_mode: authoredMode,
-        isTest,
-        isTestKnown: true,
+      is_test,
+      activity_type: activityType,
+      authored_mode: authoredMode,
+      isTest,
+      isTestKnown: true,
 
-        instance_id: row.instance_id || null,
-        submitted_at: row.submitted_at || null,
-        instance_status: row.instance_status || null,
+      instance_id: row.instance_id || null,
+      submitted_at: row.submitted_at || null,
+      instance_status: row.instance_status || null,
 
-        student_status,
-        is_complete: isComplete,
+      student_status,
+      is_complete: isComplete,
 
-        is_ready: !!row.is_ready,
-        has_groups: row.group_count > 0,
-        hidden: !!row.hidden,
-        class_demo_mode: Boolean(row.class_demo_mode),
-      };
-    }));
+      is_ready: !!row.is_ready,
+      has_groups: row.group_count > 0,
+      hidden: !!row.hidden,
+      class_demo_mode: Boolean(row.class_demo_mode),
+    };
+  }));
 
-    const visibleActivities = role === 'student'
-      ? activities.filter(
-          (activity) =>
-        !activity.hidden &&
-        (activity.activity_type === 'demo'
-          || activity.activity_type === 'playground'
-          || activity.activity_type === 'assignment'
-          || activity.has_groups
-          || activity.class_demo_mode)
-        )
-      : activities;
+  const visibleActivities = role === 'student'
+    ? activities.filter(
+        (activity) =>
+      !activity.hidden &&
+      (activity.activity_type === 'demo'
+        || activity.activity_type === 'playground'
+        || activity.activity_type === 'assignment'
+        || activity.has_groups
+        || activity.class_demo_mode)
+      )
+    : activities;
 
-    res.json(visibleActivities);
+  return visibleActivities;
+}
+
+// GET activities for a course
+async function getCourseActivities(req, res) {
+  if (!req.user?.id) {
+    return res.status(401).json({ error: "Unauthorized" });
+  }
+  try {
+    res.json(await listCourseActivities(req.params.courseId, req.user));
   } catch (err) {
     console.error("❌ Error fetching activities for course:", err);
     res.status(500).json({ error: "Failed to fetch activities" });
@@ -1294,6 +1294,7 @@ async function getCourseHWResults(req, res) {
 
 
 module.exports = {
+  listCourseActivities,
   getAllCourses,
   createCourse,
   deleteCourse,

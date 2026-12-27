@@ -32,8 +32,22 @@ export function kindOf(activity) {
   return KIND_LABELS[kind] ? kind : 'group';
 }
 
-export const isTestKind = (kind) => kind === 'test' || kind === 'practice';
-export const isOpenKind = (kind) => kind === 'playground' || kind === 'demo';
+const isTestKind = (kind) => kind === 'test' || kind === 'practice';
+const isOpenKind = (kind) => kind === 'playground' || kind === 'demo';
+
+/** The tabs of a class that list its work, each with its own kinds. */
+export const WORK_TABS = [
+  { id: 'activities', label: 'Activities', one: 'activity', kinds: ['group'] },
+  { id: 'assignments', label: 'Assignments', one: 'assignment', kinds: ['assignment'] },
+  { id: 'tests', label: 'Tests', one: 'test', kinds: ['test', 'practice'] },
+  { id: 'demos', label: 'Demos', one: 'demo', kinds: ['demo', 'playground'] },
+];
+
+export const workTab = (id) => WORK_TABS.find((t) => t.id === id) || WORK_TABS[0];
+
+/** The address of a class's tab. Activities is the class's own address. */
+export const classPath = (courseId, tab) =>
+  `/classes/${courseId}${!tab || tab === 'activities' ? '' : `/${tab}`}`;
 
 export function formatWhen(value, now = new Date()) {
   const date = value ? parseUtcDbDatetime(value) : null;

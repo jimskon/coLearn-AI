@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Dropdown } from 'react-bootstrap';
 import { EyeFill, EyeSlashFill, ThreeDots } from 'react-bootstrap-icons';
-import { isTestKind, staffCard, KIND_LABELS } from '../../utils/classPages';
+import { classPath, staffCard, workTab, KIND_LABELS } from '../../utils/classPages';
 import ActivityCard, { Filters } from './ActivityCard';
 
 const FILTERS = {
@@ -13,12 +13,13 @@ const FILTERS = {
   hidden: ({ activity }) => activity.hidden,
 };
 
-/** A class's activities or tests as the instructor sees them. */
+/** One tab of a class's work as the instructor sees it. */
 export default function StaffClass({ course, activities, tab, canAuthor, onOpen, onHide, onCopyLink, busyId }) {
   const [show, setShow] = useState('all');
+  const { label, one, kinds: tabKinds } = workTab(tab);
   const items = activities
     .map((activity) => ({ activity, card: staffCard(activity, course.id) }))
-    .filter(({ card }) => isTestKind(card.kind) === (tab === 'tests'));
+    .filter(({ card }) => tabKinds.includes(card.kind));
   const kinds = [...new Set(items.map(({ card }) => card.kind))];
   const pick = FILTERS[show] || (({ card }) => card.kind === show);
   const shown = items.filter(pick);
@@ -42,17 +43,17 @@ export default function StaffClass({ course, activities, tab, canAuthor, onOpen,
       />
       <main className="cp-main">
         <div className="cp-main-top">
-          <h1 className="cp-title cp-grow">{tab === 'tests' ? 'Tests' : 'Activities'}</h1>
+          <h1 className="cp-title cp-grow">{label}</h1>
           {canAuthor && course.class_id && (
             <>
               <Link className="cp-btn" to={`/class/${course.class_id}`} title={`All activities of ${course.class_name}`}>Library</Link>
-              <Link className="cp-btn cp-btn-main" to={`/class/${course.class_id}/create`}>{tab === 'tests' ? 'New test' : 'New activity'}</Link>
+              <Link className="cp-btn cp-btn-main" to={`/class/${course.class_id}/create`}>{`New ${one}`}</Link>
             </>
           )}
         </div>
         {items.length === 0 && (
           <p className="cp-empty">
-            {course.class_name ? `There are no ${tab === 'tests' ? 'tests' : 'activities'} in ${course.class_name} yet.` : 'This class has no library of activities.'}
+            {course.class_name ? `There are no ${label.toLowerCase()} in ${course.class_name} yet.` : 'This class has no library of activities.'}
           </p>
         )}
         {items.length > 0 && shown.length === 0 && <p className="cp-empty">Nothing to show here now.</p>}
@@ -95,7 +96,7 @@ export default function StaffClass({ course, activities, tab, canAuthor, onOpen,
                   <ThreeDots size={18} />
                 </Dropdown.Toggle>
                 <Dropdown.Menu>
-                  <Dropdown.Item as={Link} to={`/preview/${activity.activity_id}?returnTo=${encodeURIComponent(`/classes/${course.id}${tab === 'tests' ? '/tests' : ''}`)}`}>
+                  <Dropdown.Item as={Link} to={`/preview/${activity.activity_id}?returnTo=${encodeURIComponent(classPath(course.id, tab))}`}>
                     Preview
                   </Dropdown.Item>
                   <Dropdown.Item as="button" type="button" onClick={() => onCopyLink(activity)}>Copy student link</Dropdown.Item>

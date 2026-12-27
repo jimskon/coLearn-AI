@@ -23,7 +23,7 @@ export default function StudentViewBar() {
   const exit = () => {
     endStudentView();
     const { pathname } = window.location;
-    window.location.assign([classPage, `${classPage}/tests`].includes(pathname) ? pathname : classPage);
+    window.location.assign(`${pathname}/`.startsWith(`${classPage}/`) ? pathname : classPage);
   };
 
   const startOver = async () => {

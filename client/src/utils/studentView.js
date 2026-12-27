@@ -7,8 +7,8 @@ import { API_BASE_URL } from '../config';
 const KEY = 'studentView';
 const HEADER = 'X-View-As-Student';
 
-/** Opening this address starts the student view. */
-export const studentViewLink = (courseId, tab) => `/classes/${courseId}${tab === 'tests' ? '/tests' : ''}?as=student`;
+/** Opening this address starts the student view. `classPage` is a class's page, on any tab. */
+export const studentViewLink = (classPage) => `${classPage}?as=student`;
 
 /** The class id of a student view link, or null. */
 export function linkedClass(pathname, search) {

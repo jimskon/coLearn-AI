@@ -3,7 +3,7 @@ import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { Alert, Spinner } from 'react-bootstrap';
 import { useUser } from '../../context/UserContext';
 import { API_BASE_URL } from '../../config';
-import { rememberClass } from '../../utils/classPages';
+import { rememberClass, WORK_TABS } from '../../utils/classPages';
 import ManageCourseStudentsPage from '../ManageCourseStudentsPage';
 import ManageCourseProgressPage from '../ManageCourseProgressPage';
 import ManageCourseTestsPage from '../ManageCourseTestsPage';
@@ -14,13 +14,11 @@ import StaffClass from './StaffClass';
 import StudentClass from './StudentClass';
 
 const STUDENT_TABS = [
-  { id: 'activities', label: 'Activities' },
-  { id: 'tests', label: 'Tests' },
+  ...WORK_TABS,
   { id: 'grades', label: 'Grades' },
 ];
 const STAFF_TABS = [
-  { id: 'activities', label: 'Activities' },
-  { id: 'tests', label: 'Tests' },
+  ...WORK_TABS,
   { id: 'people', label: 'People' },
   { id: 'results', label: 'Results' },
   { id: 'settings', label: 'Settings' },

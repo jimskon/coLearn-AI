@@ -22,12 +22,13 @@ export default function ActivityCard({ title, card, hidden = false, off = false,
   );
 }
 
-/** A list of filters with counts, beside the cards. */
+/** A list of filters with counts, beside the cards. One that would change nothing is left out. */
 export function Filters({ filters, value, onPick }) {
+  const total = filters.find((f) => f.id === 'all').count;
   return (
     <aside className="cp-side" aria-label="Show">
       <div className="cp-label">Show</div>
-      {filters.filter((f) => f.count > 0 || f.id === 'all' || f.id === value).map((f) => (
+      {filters.filter((f) => (f.count > 0 && f.count < total) || f.id === 'all' || f.id === value).map((f) => (
         <button
           key={f.id}
           type="button"

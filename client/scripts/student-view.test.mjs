@@ -9,7 +9,7 @@ const { isApiRequest, linkedClass, startStudentView, studentViewLink, userStorag
   await import(`data:text/javascript,${encodeURIComponent(source)}`);
 
 test('only the link for a class starts the student view', () => {
-  const [path, query] = studentViewLink(12, 'tests').split('?');
+  const [path, query] = studentViewLink('/classes/12/tests').split('?');
   assert.equal(linkedClass(path, `?${query}`), '12');
   assert.equal(linkedClass('/classes/12', '?as=student'), '12');
   assert.equal(linkedClass('/classes/12', ''), null);

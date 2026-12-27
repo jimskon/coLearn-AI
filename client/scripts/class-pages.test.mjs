@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { groupByTerm, lastClass, rememberClass, staffCard, studentCard } from '../src/utils/classPages.js';
+import { classPath, groupByTerm, kindOf, KIND_LABELS, lastClass, rememberClass, staffCard, studentCard, workTab, WORK_TABS } from '../src/utils/classPages.js';
 
 const now = new Date('2026-12-01T12:00:00Z');
 const act = (mode, more = {}) => ({
@@ -19,6 +19,19 @@ test('terms run from the newest back, in school-year order', () => {
   ]);
   assert.deepEqual(terms.map((t) => t.label), ['Spring 2027', 'Fall 2026', 'Summer 2026', 'Spring 2026']);
   assert.deepEqual(terms[1].courses.map((c) => c.id), [2, 5]);
+});
+
+test('every kind of work is on exactly one tab', () => {
+  const tabsOf = (a) => WORK_TABS.filter((t) => t.kinds.includes(kindOf(a))).map((t) => t.id);
+  const expected = {
+    group: 'activities', assignment: 'assignments', test: 'tests', practice: 'tests', demo: 'demos', playground: 'demos',
+  };
+  assert.deepEqual(Object.keys(expected).sort(), Object.keys(KIND_LABELS).sort());
+  for (const [mode, tab] of Object.entries(expected)) assert.deepEqual(tabsOf(act(mode)), [tab], mode);
+  assert.deepEqual(tabsOf({ activity_type: 'something new' }), ['activities']);
+  assert.equal(workTab('people').id, 'activities');
+  assert.equal(classPath(3, 'activities'), '/classes/3');
+  assert.equal(classPath(3, 'demos'), '/classes/3/demos');
 });
 
 test('a student is offered the next step for each kind of activity', () => {

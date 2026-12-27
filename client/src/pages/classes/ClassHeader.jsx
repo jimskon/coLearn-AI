@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { Dropdown } from 'react-bootstrap';
 import { useUser } from '../../context/UserContext';
 import { API_BASE_URL } from '../../config';
-import { groupByTerm } from '../../utils/classPages';
+import { classPath, groupByTerm } from '../../utils/classPages';
 import { menuLinks } from '../../utils/menuLinks';
 import { studentViewLink } from '../../utils/studentView';
 import './classPages.css';
@@ -24,7 +24,6 @@ export default function ClassHeader({ course = null, courses = [], tabs = [], ta
 
   // An administrator can open a class that is not one of their own.
   const listed = course && !courses.some((c) => c.id === course.id) ? [course, ...courses] : courses;
-  const kept = tabs.some((t) => t.id === tab) && tab !== 'activities' ? `/${tab}` : '';
 
   return (
     <header className="cp-header">
@@ -36,7 +35,7 @@ export default function ClassHeader({ course = null, courses = [], tabs = [], ta
               className="cp-switcher"
               aria-label="Class"
               value={course.id}
-              onChange={(e) => navigate(`/classes/${e.target.value}${kept}`)}
+              onChange={(e) => navigate(classPath(e.target.value, tab))}
             >
               {groupByTerm(listed).map((term) => (
                 <optgroup key={term.key} label={term.label}>
@@ -52,7 +51,7 @@ export default function ClassHeader({ course = null, courses = [], tabs = [], ta
         <div className="cp-grow" />
         {/* A plain link, so it can also be opened beside this page in a new tab. */}
         {course?.my_role === 'instructor' && (
-          <a className="cp-btn cp-view-as" href={studentViewLink(course.id, tab)}>View as student</a>
+          <a className="cp-btn cp-view-as" href={studentViewLink(classPath(course.id, tab))}>View as student</a>
         )}
         {user?.student_view && <span className="cp-muted cp-strong">{user.name}</span>}
         {!user?.student_view && <Dropdown align="end">
@@ -76,7 +75,7 @@ export default function ClassHeader({ course = null, courses = [], tabs = [], ta
           {tabs.map((t) => (
             <Link
               key={t.id}
-              to={`/classes/${course.id}${t.id === 'activities' ? '' : `/${t.id}`}`}
+              to={classPath(course.id, t.id)}
               className={t.id === tab ? 'cp-tab cp-tab-on' : 'cp-tab'}
               aria-current={t.id === tab ? 'page' : undefined}
             >

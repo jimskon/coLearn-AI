@@ -49,6 +49,7 @@ import TestSetupPage from '../pages/TestSetupPage';
 import ActivityLaunchPage from '../pages/ActivityLaunchPage';
 import ClassPickerPage from '../pages/classes/ClassPickerPage';
 import ClassPage from '../pages/classes/ClassPage';
+import StudentViewBar from '../components/StudentViewBar';
 
 function DemoShortcutRedirect({ to }) {
   const { demoPath = '' } = useParams();
@@ -89,6 +90,7 @@ function AppRoutes() {
         activeStudentId={isRunActivityPage ? activeStudentId : null}
       />}
       <NewVersion />
+      <StudentViewBar />
 
       <Routes>
         <Route path="/" element={<LoginPage />} />

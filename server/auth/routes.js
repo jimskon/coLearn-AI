@@ -634,6 +634,10 @@ router.post('/reset-password', async (req, res) => {
 router.get('/whoami', async (req, res) => {
   const userId = req.session.userId;
   if (!userId) return res.status(401).json({ error: 'Not logged in' });
+  if (req.user?.testCourseId) {
+    const { id, name, email, role, testCourseId, testCourseName } = req.user;
+    return res.json({ id, name, email, role, student_view: { course_id: testCourseId, course_name: testCourseName } });
+  }
 
   try {
     const conn = await pool.getConnection();

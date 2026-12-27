@@ -100,6 +100,8 @@ export function studentCard(activity, { demoClass = false, now = new Date() } = 
     const label = done ? 'Review' : activity.student_status === 'in_progress' ? 'Continue' : 'Start';
     action = { label, how: 'run' };
   }
+  // The test student gets its own run when it opens one (view as student).
+  if (activity.can_try) action = { label: action?.label || 'Start', how: 'try' };
   if (!action) facts.push('Your instructor has not set this up for you yet');
 
   return {

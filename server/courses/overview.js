@@ -3,6 +3,7 @@ const db = require('../db');
 const { listCourseActivities } = require('./controller');
 const { isStaff } = require('../middleware/access');
 const { filterAccessibleCourses } = require('../research/access');
+const { upcomingRuns } = require('./testStudent');
 const { ensureDemoModeSchema } = require('../utils/demoModeSchema');
 
 // Work that was handed in and is not yet marked as reviewed. Only tests and
@@ -51,10 +52,10 @@ async function getMyCourses(req, res) {
     await ensureDemoModeSchema();
     const [rows] = await db.query(
       `SELECT ${COURSE_COLUMNS} ${COURSE_JOINS}
-        WHERE c.instructor_id = ?
+        WHERE c.instructor_id = ? OR c.id = ?
            OR EXISTS (SELECT 1 FROM course_enrollments ce WHERE ce.course_id = c.id AND ce.student_id = ?)
         ORDER BY c.name, c.section`,
-      [req.user.id, req.user.id]
+      [req.user.id, req.user.testCourseId || 0, req.user.id]
     );
     res.json(rows.map((row) => courseSummary(row, req.user)));
   } catch (err) {
@@ -93,8 +94,29 @@ async function staffCounts(courseId) {
   }]));
 }
 
-/** The student's own runs. A score is sent only once the instructor has reviewed it. */
-async function studentRuns(courseId, userId) {
+/** What a student may know of a run. A score is sent only once the instructor has reviewed it. */
+function runForStudent(r) {
+  const reviewed = Number(r.review_complete) === 1;
+  return {
+    group_number: r.group_number,
+    members: Number(r.members),
+    role: r.role || null,
+    completed_groups: Number(r.completed_groups || 0),
+    total_groups: Number(r.total_groups || 0),
+    submitted: !!r.submitted_at,
+    reviewed,
+    score: reviewed && r.points_earned != null && Number(r.points_possible) > 0
+      ? { earned: Number(r.points_earned), possible: Number(r.points_possible) }
+      : null,
+    due_at: r.assignment_due_at,
+    opens_at: r.test_start_at,
+    minutes: Number(r.test_duration_minutes || 0),
+    reopen_until: r.test_reopen_until,
+  };
+}
+
+/** The student's own runs, by run id. The test student's are sandbox runs (group 0). */
+async function studentRuns(courseId, user) {
   const [rows] = await db.query(
     `SELECT ai.id, ai.group_number, ai.completed_groups, ai.total_groups, ai.submitted_at,
             ai.review_complete, ai.points_earned, ai.points_possible,
@@ -103,28 +125,34 @@ async function studentRuns(courseId, userId) {
             (SELECT COUNT(*) FROM group_members m WHERE m.activity_instance_id = ai.id) AS members
        FROM activity_instances ai
        JOIN group_members gm ON gm.activity_instance_id = ai.id
-      WHERE ai.course_id = ? AND gm.student_id = ? AND COALESCE(ai.group_number, 1) <> 0`,
-    [courseId, userId]
+      WHERE ai.course_id = ? AND gm.student_id = ?
+        ${user.testCourseId ? '' : 'AND COALESCE(ai.group_number, 1) <> 0'}`,
+    [courseId, user.id]
   );
-  return new Map(rows.map((r) => {
-    const reviewed = Number(r.review_complete) === 1;
-    return [r.id, {
-      group_number: r.group_number,
-      members: Number(r.members),
-      role: r.role || null,
-      completed_groups: Number(r.completed_groups || 0),
-      total_groups: Number(r.total_groups || 0),
-      submitted: !!r.submitted_at,
-      reviewed,
-      score: reviewed && r.points_earned != null && Number(r.points_possible) > 0
-        ? { earned: Number(r.points_earned), possible: Number(r.points_possible) }
-        : null,
-      due_at: r.assignment_due_at,
-      opens_at: r.test_start_at,
-      minutes: Number(r.test_duration_minutes || 0),
-      reopen_until: r.test_reopen_until,
-    }];
-  }));
+  return new Map(rows.map((r) => [r.id, runForStudent(r)]));
+}
+
+/**
+ * The test student gets a run when it opens an activity. Until then the card
+ * shows the settings that run will have.
+ */
+async function testStudentCards(courseId, runs) {
+  const upcoming = await upcomingRuns(courseId);
+  return (a) => {
+    const model = upcoming.get(a.activity_id);
+    const waiting = model && {
+      ...runForStudent({}),
+      total_groups: Number(model.total_groups || 0),
+      members: 1,
+      due_at: model.assignment_due_at,
+      opens_at: model.test_start_at,
+      minutes: Number(model.test_duration_minutes || 0),
+    };
+    return {
+      run: runs.get(a.instance_id) || waiting || null,
+      can_try: a.has_groups || a.class_demo_mode || ['demo', 'playground'].includes(a.activity_type),
+    };
+  };
 }
 
 // GET /api/courses/:courseId/overview: the class and its activities.
@@ -138,7 +166,8 @@ async function getCourseOverview(req, res) {
 
     const activities = await listCourseActivities(courseId, user);
     const staff = isStaff(user);
-    const extra = staff ? await staffCounts(courseId) : await studentRuns(courseId, user.id);
+    const extra = staff ? await staffCounts(courseId) : await studentRuns(courseId, user);
+    const testCards = user.testCourseId ? await testStudentCards(courseId, extra) : null;
     const course = courseSummary(row, user);
     // Staff who only joined the class can open it, but not its research.
     if (staff) course.can_research = (await filterAccessibleCourses(db, user, [courseId])).length > 0;
@@ -156,7 +185,7 @@ async function getCourseOverview(req, res) {
         student_status: a.student_status,
         ...(staff
           ? { counts: extra.get(a.activity_id) || null }
-          : { run: extra.get(a.instance_id) || null }),
+          : testCards ? testCards(a) : { run: extra.get(a.instance_id) || null }),
       })),
     });
   } catch (err) {

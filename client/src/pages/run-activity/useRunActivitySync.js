@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { io } from 'socket.io-client';
 
+import { studentView } from '../../utils/studentView';
 import { API_BASE_URL } from '../../config';
 
 // How often to try again after the server refused or ended the connection.
@@ -55,6 +56,7 @@ export default function useRunActivitySync({
     const s = io(API_BASE_URL || undefined, {
       transports: ['websocket'],
       withCredentials: true,
+      auth: { studentView: studentView() },
     });
 
     // socket.io reconnects by itself after network trouble, but not when the
@@ -205,7 +207,10 @@ export default function useRunActivitySync({
     // in again, so a reload keeps the turn but a closed tab hands it on quickly.
     const sendLeave = () => {
       try {
-        navigator.sendBeacon?.(`${API_BASE_URL}/api/activity-instances/${instanceId}/leave`);
+        const url = `${API_BASE_URL}/api/activity-instances/${instanceId}/leave`;
+        // A beacon cannot say that it comes from a student view.
+        if (studentView()) fetch(url, { method: 'POST', credentials: 'include', keepalive: true }).catch(() => {});
+        else navigator.sendBeacon?.(url);
       } catch { }
     };
     window.addEventListener('pagehide', sendLeave);

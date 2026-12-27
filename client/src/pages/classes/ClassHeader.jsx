@@ -5,6 +5,7 @@ import { useUser } from '../../context/UserContext';
 import { API_BASE_URL } from '../../config';
 import { groupByTerm } from '../../utils/classPages';
 import { menuLinks } from '../../utils/menuLinks';
+import { studentViewLink } from '../../utils/studentView';
 import './classPages.css';
 
 const initials = (name) =>
@@ -49,7 +50,12 @@ export default function ClassHeader({ course = null, courses = [], tabs = [], ta
           </>
         )}
         <div className="cp-grow" />
-        <Dropdown align="end">
+        {/* A plain link, so it can also be opened beside this page in a new tab. */}
+        {course?.my_role === 'instructor' && (
+          <a className="cp-btn cp-view-as" href={studentViewLink(course.id, tab)}>View as student</a>
+        )}
+        {user?.student_view && <span className="cp-muted cp-strong">{user.name}</span>}
+        {!user?.student_view && <Dropdown align="end">
           <Dropdown.Toggle as="button" type="button" className="cp-user" id="class-user-menu">
             <span className="cp-avatar" aria-hidden="true">{initials(user?.name)}</span>
             <span className="cp-user-name">{user?.name}</span>
@@ -63,7 +69,7 @@ export default function ClassHeader({ course = null, courses = [], tabs = [], ta
             <Dropdown.Divider />
             <Dropdown.Item as="button" type="button" onClick={logout}>Log out</Dropdown.Item>
           </Dropdown.Menu>
-        </Dropdown>
+        </Dropdown>}
       </div>
       {course && (
         <nav className="cp-wide cp-tabs" aria-label="Class sections">

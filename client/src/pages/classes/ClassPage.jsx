@@ -144,6 +144,8 @@ export default function ClassPage() {
     let instanceId = activity.instance_id;
     if (how === 'demo') {
       instanceId = (await api(`/activity-instances/by-activity/${ids}/demo-instance`, { method: 'POST' })).instanceId;
+    } else if (how === 'try') {
+      instanceId = (await api(`/courses/${courseId}/activities/${activity.activity_id}/try`, { method: 'POST' })).instanceId;
     } else if (how === 'join') {
       instanceId = (await api(`/groups/${activity.activity_id}/${courseId}/smart-add`, send('POST', { studentId: userId }))).activityInstanceId;
     }

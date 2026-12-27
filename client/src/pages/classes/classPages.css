@@ -132,6 +132,6 @@ a.cp-list-row:hover { background: #fafbfc; }
   .cp-card-actions { flex: 1 1 100%; padding-top: 0; }
   .cp-user-name { display: none; }
   .cp-switcher { order: 1; flex: 1 1 60%; }
-  .cp-bar .cp-role { order: 1; }
+  .cp-bar .cp-role, .cp-view-as { order: 1; }
   .cp-wide { padding-left: 16px; padding-right: 16px; }
 }

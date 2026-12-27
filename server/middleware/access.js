@@ -10,6 +10,7 @@
 //               created, or which they have joined
 //   student     courses they joined, and runs whose group they are in
 //   demo guest  (any role) only classes marked as demo classes
+//   test student  only the class it belongs to (courses/testStudent.js)
 //
 // Every check answers 401 without a login and 403 when the user may not. An id
 // that names nothing is passed on for staff, so the controller sends its 404.
@@ -73,6 +74,7 @@ function guard(check) {
 /** 'manager', 'member', 'none', or null when the course does not exist (root: always 'manager'). */
 async function courseAccess(user, courseId) {
   if (user.role === 'root') return 'manager';
+  if (user.testCourseId) return sameId(user.testCourseId, courseId) ? 'member' : 'none';
   await ensureDemoModeSchema();
   const [[course]] = await db.query(
     `SELECT c.instructor_id, pc.created_by AS class_owner_id,
@@ -181,7 +183,8 @@ const requireGroupJoin = guard(async (req, res) => {
   if (!courseId) { badId(res); return false; }
   const access = await courseAccess(req.user, courseId);
   if (access === 'manager' || (access === null && isStaff(req.user))) return true;
-  if (access === 'member' && sameId(readId(req.body?.studentId), req.user.id)) {
+  // The test student never sits in a real group.
+  if (access === 'member' && !req.user.testCourseId && sameId(readId(req.body?.studentId), req.user.id)) {
     const [[row]] = await db.query('SELECT class_id FROM courses WHERE id = ?', [courseId]);
     if (await isDemoClass(row?.class_id)) return true;
   }

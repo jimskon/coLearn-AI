@@ -1,6 +1,7 @@
 // /courses/controller.js
 const bcrypt = require("bcrypt");
 const db = require("../db");
+const { openTestRun } = require('./testStudent');
 const { inferActivityTypeFromActivity, inferAuthoredModeFromActivity, inferTypesForList } = require('../utils/activityType');
 const { ensureDemoModeSchema } = require('../utils/demoModeSchema');
 const { ensureEndedAtSchema } = require('../utils/instanceEnded');
@@ -247,6 +248,10 @@ async function deleteCourse(req, res) {
 
     await deleteRowsIfPresent(conn, 'audit_log', 'course_id', courseId);
     await conn.query('DELETE FROM course_enrollments WHERE course_id = ?', [courseId]);
+    // Its test student has nothing left to belong to.
+    if (await tableHasColumn(conn, 'test_students', 'user_id')) {
+      await conn.query('DELETE FROM users WHERE id IN (SELECT user_id FROM test_students WHERE course_id = ?)', [courseId]);
+    }
     await conn.query("DELETE FROM courses WHERE id = ?", [courseId]);
     await conn.commit();
     res.json({ success: true });
@@ -269,6 +274,8 @@ async function listCourseActivities(courseId, user) {
   // Students are filtered after activity type inference so demos remain visible
   // even before they have any instances/groups.
   const studentHaving = '';
+  // Group 0 holds sandbox runs, which is where the test student works.
+  const ownRun = user.testCourseId ? '' : 'AND COALESCE(ai2.group_number, 1) <> 0';
   const [rows] = await db.query(
     `
   SELECT 
@@ -289,7 +296,7 @@ async function listCourseActivities(courseId, user) {
     JOIN group_members gm ON gm.activity_instance_id = ai2.id
     WHERE ai2.activity_id = a.id
       AND ai2.course_id = c.id
-      AND COALESCE(ai2.group_number, 1) <> 0
+      ${ownRun}
       AND gm.student_id = ?
     LIMIT 1
   ) AS instance_id,
@@ -301,7 +308,7 @@ async function listCourseActivities(courseId, user) {
     JOIN group_members gm ON gm.activity_instance_id = ai2.id
     WHERE ai2.activity_id = a.id
       AND ai2.course_id = c.id
-      AND COALESCE(ai2.group_number, 1) <> 0
+      ${ownRun}
       AND gm.student_id = ?
     LIMIT 1
   ) AS submitted_at,
@@ -313,7 +320,7 @@ async function listCourseActivities(courseId, user) {
     JOIN group_members gm ON gm.activity_instance_id = ai2.id
     WHERE ai2.activity_id = a.id
       AND ai2.course_id = c.id
-      AND COALESCE(ai2.group_number, 1) <> 0
+      ${ownRun}
       AND gm.student_id = ?
     LIMIT 1
   ) AS instance_status,
@@ -325,7 +332,7 @@ async function listCourseActivities(courseId, user) {
     JOIN group_members gm ON gm.activity_instance_id = ai2.id
     WHERE ai2.activity_id = a.id
       AND ai2.course_id = c.id
-      AND COALESCE(ai2.group_number, 1) <> 0
+      ${ownRun}
       AND gm.student_id = ?
     LIMIT 1
   ) AS progress_status,
@@ -337,7 +344,7 @@ async function listCourseActivities(courseId, user) {
     JOIN group_members gm ON gm.activity_instance_id = ai2.id
     WHERE ai2.activity_id = a.id
       AND ai2.course_id = c.id
-      AND COALESCE(ai2.group_number, 1) <> 0
+      ${ownRun}
       AND gm.student_id = ?
     LIMIT 1
   ) AS completed_groups,
@@ -349,7 +356,7 @@ async function listCourseActivities(courseId, user) {
     JOIN group_members gm ON gm.activity_instance_id = ai2.id
     WHERE ai2.activity_id = a.id
       AND ai2.course_id = c.id
-      AND COALESCE(ai2.group_number, 1) <> 0
+      ${ownRun}
       AND gm.student_id = ?
     LIMIT 1
   ) AS total_groups,
@@ -361,7 +368,7 @@ async function listCourseActivities(courseId, user) {
     JOIN group_members gm ON gm.activity_instance_id = ai2.id
     WHERE ai2.activity_id = a.id
       AND ai2.course_id = c.id
-      AND COALESCE(ai2.group_number, 1) <> 0
+      ${ownRun}
       AND gm.student_id = ?
     LIMIT 1
   ) AS ended_at,
@@ -509,6 +516,13 @@ async function resolveStudentActivityLaunch(req, res) {
       });
     }
 
+    if (user.testCourseId) {
+      if (user.testCourseId !== courseId) return res.status(403).json({ error: 'You are viewing another class as a student.' });
+      const { status, error, instanceId } = await openTestRun(user, activityId);
+      if (error) return res.status(status).json({ error });
+      return res.json({ destination: `/run/${instanceId}`, instance_id: instanceId, activity_title: courseActivity.title });
+    }
+
     const [[enrollment]] = await db.query(
       'SELECT 1 AS enrolled FROM course_enrollments WHERE course_id = ? AND student_id = ?',
       [courseId, user.id],
@@ -579,6 +593,7 @@ async function getUserEnrollments(req, res) {
 
 // POST enroll in a course by course code
 async function enrollByCode(req, res) {
+  if (req.user?.testCourseId) return res.status(403).json({ error: 'The test student cannot join classes.' });
   const { userId, code } = req.body;
   console.log("enrollByCode:", userId, code);
 

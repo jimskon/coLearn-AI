@@ -33,6 +33,14 @@ test('a student is offered the next step for each kind of activity', () => {
   assert.match(waiting.facts.join(), /not set this up/);
 });
 
+test('the test student can start what students can, and only that', () => {
+  const card = (a, o) => studentCard(act('group', { instance_id: null, ...a }), { now, ...o });
+  assert.deepEqual(card({ can_try: true }).action, { label: 'Start', how: 'try' });
+  assert.deepEqual(card({ can_try: true }, { demoClass: true }).action, { label: 'Join a group', how: 'try' });
+  assert.deepEqual(card({ can_try: true, instance_id: 4, student_status: 'complete' }).action, { label: 'Review', how: 'try' });
+  assert.equal(card({ can_try: false }).action, null);
+});
+
 test('group work shows the group, the role and the progress', () => {
   const run = { group_number: 4, members: 3, role: 'qc', completed_groups: 2, total_groups: 5 };
   const card = studentCard(act('group', { student_status: 'in_progress', run }), { now });

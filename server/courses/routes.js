@@ -2,6 +2,7 @@ const express = require("express");
 const router = express.Router();
 const controller = require("./controller");
 const overview = require("./overview");
+const testStudent = require("./testStudent");
 const requireAuth = require("../middleware/requireAuth");
 const {
   requireRealStaff,
@@ -47,6 +48,10 @@ router.get(
 
 // One class with its activities, as the signed-in user sees them (class page)
 router.get("/:courseId/overview", member, overview.getCourseOverview);
+
+// View as student: open an activity as the class's test student, or start over
+router.post("/:courseId/activities/:activityId/try", member, testStudent.tryActivity);
+router.delete("/:courseId/test-work", member, testStudent.clearTestWork);
 
 // Get activities for a course
 router.get("/:courseId/activities", member, controller.getCourseActivities);

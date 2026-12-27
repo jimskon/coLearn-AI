@@ -102,14 +102,14 @@ export default function ClassPickerPage() {
             <h1 className="cp-title">Your classes</h1>
             <p className="cp-muted">Pick a class. Everything after this belongs to that class.</p>
           </div>
-          <form className="cp-join" onSubmit={join}>
+          {!user?.student_view && <form className="cp-join" onSubmit={join}>
             <label htmlFor="join-code">Join a class</label>
             <div className="cp-row">
               <input id="join-code" value={code} onChange={(e) => setCode(e.target.value)} placeholder="Class code" autoComplete="off" />
               <button type="submit" className="cp-btn" disabled={joining}>Join</button>
             </div>
             {joinError && <div className="cp-error" role="alert">{joinError}</div>}
-          </form>
+          </form>}
         </div>
 
         {error && <Alert variant="danger">{error}</Alert>}

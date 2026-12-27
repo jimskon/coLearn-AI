@@ -313,6 +313,7 @@ async function getActiveStudentsInActivity(req, res) {
         JOIN users u ON u.id = gm.student_id
         JOIN activity_instances ai ON ai.id = gm.activity_instance_id
        WHERE ai.activity_id = ? AND ai.course_id = ? AND ai.status = 'in_progress'
+         AND COALESCE(ai.active_rotation_mode, '') <> 'sandbox'
        ORDER BY ai.group_number, u.name
       `,
       [activityId, courseId]

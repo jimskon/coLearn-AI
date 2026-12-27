@@ -150,13 +150,15 @@ export default function NavBar({ bgColor = "dark", fixed = false, statusText = "
                       </Button>
                     )}
 
-                    <Button
-                      variant="outline-light"
-                      size="sm"
-                      onClick={handleLogout}
-                    >
-                      Logout
-                    </Button>
+                    {!user.student_view && (
+                      <Button
+                        variant="outline-light"
+                        size="sm"
+                        onClick={handleLogout}
+                      >
+                        Logout
+                      </Button>
+                    )}
                   </div>
 
                 </>

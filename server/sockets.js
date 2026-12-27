@@ -11,6 +11,7 @@
 
 const { Server } = require('socket.io');
 const { loadSessionUser } = require('./middleware/sessionUser');
+const { studentViewUser } = require('./courses/testStudent');
 const { isDemoGuest, runAccess, readId } = require('./middleware/access');
 const { recordActivity } = require('./research/activityRecorder');
 
@@ -52,8 +53,11 @@ function attachSockets(server, { sessionMiddleware, isAllowedOrigin }) {
 
   io.use(async (socket, next) => {
     try {
-      const user = await loadSessionUser(socket.request.session);
+      let user = await loadSessionUser(socket.request.session);
       if (!user) return next(refusal('signed-out', 'Please log in.'));
+      const asStudentOf = socket.handshake.auth?.studentView;
+      if (asStudentOf) user = await studentViewUser(user, asStudentOf);
+      if (!user) return next(refusal('forbidden', 'You cannot view this class as a student.'));
       socket.data.user = user;
       return next();
     } catch (err) {

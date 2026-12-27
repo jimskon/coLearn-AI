@@ -23,6 +23,7 @@ const aiRoutes = require('./ai/routes');
 require('./heartbeatCleaner');
 require('./research/autoEnd').startAutoEnd();
 const { loadSessionUser } = require('./middleware/sessionUser');
+const { studentView, HEADER: STUDENT_VIEW_HEADER } = require('./courses/testStudent');
 const { attachSockets } = require('./sockets');
 
 const staticDir = path.join(__dirname, '../client/dist');
@@ -54,7 +55,7 @@ const corsOptions = {
   },
   credentials: true,
   methods: ["GET","POST","PUT","DELETE","OPTIONS"],
-  allowedHeaders: ["Content-Type","Authorization"]
+  allowedHeaders: ["Content-Type","Authorization",STUDENT_VIEW_HEADER]
 };
 
 app.use(cors(corsOptions));
@@ -100,6 +101,7 @@ app.use(express.static(staticDir));
 
 // ✅ Register API routes
 // These need the signed-in user, so they must stay after the session above.
+app.use('/api', studentView);
 app.use('/api/ai', (req, res, next) => {
   console.log('*** HIT /api/ai ***', req.method, req.originalUrl, 'pid=', process.pid);
   next();

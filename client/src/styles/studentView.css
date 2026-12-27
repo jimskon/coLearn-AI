@@ -1,0 +1,13 @@
+body.student-view { padding-bottom: 76px; }
+.student-view-bar {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 1900;
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px 12px;
+  padding: 8px 16px; background: #5b21b6; color: #fff; font-size: 15px;
+}
+.student-view-bar button {
+  min-height: 40px; padding: 0 14px; border: 1px solid rgba(255, 255, 255, .7); border-radius: 8px;
+  background: transparent; color: #fff; font-weight: 600; font-size: 14px;
+}
+.student-view-bar button.student-view-exit { background: #fff; color: #5b21b6; }
+.student-view-bar button:focus-visible { outline: 3px solid #c4b5fd; outline-offset: 1px; }
+.student-view-bar button:disabled { opacity: .6; }

@@ -633,6 +633,7 @@ exports.getUserEnrollments = async (req, res) => {
 };
 
 exports.enrollByCode = async (req, res) => {
+  if (req.user?.testCourseId) return res.status(403).json({ error: 'The test student cannot join classes.' });
   const { userId, code } = req.body;
 
   try {

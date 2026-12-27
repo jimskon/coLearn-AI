@@ -433,7 +433,7 @@ test('course activities returns canonical activity_type values inferred from sou
   assert.equal(byTitle.get('Assignment Activity')?.activity_type, 'assignment');
 });
 
-test('student course activities include demos without groups and classify them as demo', async () => {
+test('students see demos without groups, but no group work or assignment before it is set up', async () => {
   await ensureSchema();
 
   const instructor = await createUser('instructor');
@@ -445,7 +445,7 @@ test('student course activities include demos without groups and classify them a
   const demoDocId = 'studentVisibleDemo12345678901234';
   const playgroundDocId = 'studentVisiblePlayground1234567';
   const groupDocId = 'studentVisibleGroup1234567890123';
-  const assignmentDocId = 'studentVisibleAssignment1234567';
+  const assignmentDocId = 'studentUnsetAssignment123456789';
 
   await createActivity({
     classId,
@@ -470,7 +470,7 @@ test('student course activities include demos without groups and classify them a
   });
   await createActivity({
     classId,
-    title: 'Student Assignment Visible',
+    title: 'Student Assignment Hidden Until Set Up',
     sheetUrl: `https://docs.google.com/document/d/${assignmentDocId}/edit`,
     isTest: 0,
     orderIndex: 4,
@@ -482,7 +482,7 @@ test('student course activities include demos without groups and classify them a
         [demoDocId]: ['\\title{Student Demo Visible}', '\\mode{demo}', '\\questiongroup{One}'],
         [playgroundDocId]: ['\\title{Student Playground Visible}', '\\mode{playground}', '\\questiongroup{One}'],
         [groupDocId]: ['\\title{Student Group Hidden Without Groups}', '\\mode{group}', '\\questiongroup{One}'],
-        [assignmentDocId]: ['\\title{Student Assignment Visible}', '\\mode{assignment}', '\\questiongroup{One}'],
+        [assignmentDocId]: ['\\title{Student Assignment Hidden Until Set Up}', '\\mode{assignment}', '\\questiongroup{One}'],
       },
     },
   });
@@ -493,7 +493,7 @@ test('student course activities include demos without groups and classify them a
   assert.equal(byTitle.get('Student Demo Visible')?.has_groups, false);
   assert.equal(byTitle.get('Student Playground Visible')?.activity_type, 'playground');
   assert.equal(byTitle.has('Student Group Hidden Without Groups'), false);
-  assert.equal(byTitle.get('Student Assignment Visible')?.activity_type, 'assignment');
+  assert.equal(byTitle.has('Student Assignment Hidden Until Set Up'), false);
 
   const openDemo = await requestJson(
     student,

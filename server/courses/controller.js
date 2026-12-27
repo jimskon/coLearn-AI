@@ -2,7 +2,7 @@
 const bcrypt = require("bcrypt");
 const db = require("../db");
 const { openTestRun } = require('./testStudent');
-const { inferActivityTypeFromActivity, inferAuthoredModeFromActivity, inferTypesForList } = require('../utils/activityType');
+const { inferActivityTypeFromActivity, inferAuthoredModeFromActivity, inferTypesForList, openToStudents } = require('../utils/activityType');
 const { ensureDemoModeSchema } = require('../utils/demoModeSchema');
 const { ensureEndedAtSchema } = require('../utils/instanceEnded');
 
@@ -449,15 +449,12 @@ async function listCourseActivities(courseId, user) {
   }));
 
   const visibleActivities = role === 'student'
-    ? activities.filter(
-        (activity) =>
-      !activity.hidden &&
-      (activity.activity_type === 'demo'
-        || activity.activity_type === 'playground'
-        || activity.activity_type === 'assignment'
-        || activity.has_groups
-        || activity.class_demo_mode)
-      )
+    ? activities.filter((activity) => openToStudents({
+        activityType: activity.activity_type,
+        setUp: activity.has_groups,
+        hidden: activity.hidden,
+        demoClass: activity.class_demo_mode,
+      }))
     : activities;
 
   return visibleActivities;

@@ -150,7 +150,7 @@ async function testStudentCards(courseId, runs) {
     };
     return {
       run: runs.get(a.instance_id) || waiting || null,
-      can_try: a.has_groups || a.class_demo_mode || ['demo', 'playground'].includes(a.activity_type),
+      can_try: true, // students only get activities that are open to them
     };
   };
 }

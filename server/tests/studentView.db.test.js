@@ -73,7 +73,8 @@ test.before(async () => {
   ids.group = await addActivity('Loops', 'group');
   ids.quiz = await addActivity('Quiz', 'test');
   ids.hidden = await addActivity('Hidden', 'group');
-  ids.unset = await addActivity('Not set up', 'group');
+  ids.unset = [];
+  for (const mode of ['group', 'assignment', 'practice', 'test']) ids.unset.push(await addActivity(`Not set up: ${mode}`, mode));
   ids.play = await addActivity('Play', 'playground');
   ids.anaRun = await addRun(ids.group, { total_groups: 5, completed_groups: 3 });
   await db.query('INSERT INTO group_members (activity_instance_id, student_id, role) VALUES (?, ?, ?)', [ids.anaRun, people.ana.id, 'analyst']);
@@ -158,7 +159,7 @@ test('it sees what students see, and its work stays its own', async () => {
   assert.equal(before.find((a) => a.activity_id === ids.group).run.completed_groups, 0, 'not the real group\'s progress');
 
   assert.equal((await open(ids.hidden)).status, 409);
-  assert.equal((await open(ids.unset)).status, 409);
+  for (const id of ids.unset) assert.equal((await open(id)).status, 409);
   assert.equal((await open(999999999)).status, 404);
 
   const [first, again] = [await open(ids.group), await open(ids.group)];
@@ -203,6 +204,7 @@ test('it sees what students see, and its work stays its own', async () => {
   const ana = (await call(people.ana, `courses/${ids.course}/overview`, { as: null })).body.activities;
   assert.equal(ana.find((a) => a.activity_id === ids.group).instance_id, ids.anaRun);
   assert.ok(ana.every((a) => !('can_try' in a)));
+  assert.deepEqual(ana.map((a) => a.title).sort(), ['Loops', 'Play', 'Quiz'], 'the same activities as the test student');
 });
 
 test('starting over clears only the test student\'s work', async () => {

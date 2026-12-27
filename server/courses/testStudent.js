@@ -11,7 +11,7 @@
 const crypto = require('crypto');
 const db = require('../db');
 const { courseAccess, isStaff, readId } = require('../middleware/access');
-const { inferActivityTypeFromActivity } = require('../utils/activityType');
+const { inferActivityTypeFromActivity, openToStudents } = require('../utils/activityType');
 const { ensureSandboxOwnerSchema } = require('../utils/sandboxOwnerSchema');
 
 const HEADER = 'X-View-As-Student';
@@ -117,8 +117,12 @@ async function openTestRun(student, activityId) {
     [courseId, activityId]
   );
   const model = (await upcomingRuns(courseId)).get(activityId);
-  const open = !Number(hidden) && (model || Number(activity.demo_class) === 1
-    || ['demo', 'playground'].includes(await inferActivityTypeFromActivity(activity)));
+  const open = openToStudents({
+    activityType: await inferActivityTypeFromActivity(activity),
+    setUp: !!model,
+    hidden: Number(hidden) === 1,
+    demoClass: Number(activity.demo_class) === 1,
+  });
   if (!open) return { status: 409, error: 'Students cannot open this activity yet.' };
 
   const conn = await db.getConnection();

@@ -30,7 +30,7 @@ test('a student is offered the next step for each kind of activity', () => {
   assert.equal(label(act('group', { instance_id: null }), { demoClass: true }), 'Join a group');
   const waiting = studentCard(act('assignment', { instance_id: null }), { now });
   assert.equal(waiting.action, null);
-  assert.match(waiting.facts.join(), /not set this up/);
+  assert.match(waiting.facts.join(), /not been added/);
 });
 
 test('the test student can start what students can, and only that', () => {

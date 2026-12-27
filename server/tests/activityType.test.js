@@ -6,6 +6,7 @@ const {
   inferActivityTypeFromLines,
   inferAuthoredModeFromLines,
   inferTypesForList,
+  openToStudents,
 } = require('../utils/activityType');
 
 test('normalizeActivityType maps supported authored modes to canonical types', () => {
@@ -121,4 +122,18 @@ test('a class list always uses the stored text of a local activity', async () =>
   const doc = (mode) => ({ source_type: 'local', sheet_url: 'https://docs.example.test/one', content_text: `\\mode{${mode}}` });
   assert.equal((await inferTypesForList(doc('test'))).activityType, 'test');
   assert.equal((await inferTypesForList(doc('demo'))).activityType, 'demo');
+});
+
+test('students see an activity once it is set up', () => {
+  const open = (activityType, more) => !!openToStudents({ activityType, setUp: false, hidden: false, demoClass: false, ...more });
+  for (const type of ['group', 'assignment', 'test']) {
+    assert.equal(open(type), false, type);
+    assert.equal(open(type, { setUp: true }), true, type);
+    assert.equal(open(type, { setUp: true, hidden: true }), false, type);
+    assert.equal(open(type, { demoClass: true }), type !== 'test', type);
+  }
+  for (const type of ['demo', 'playground']) {
+    assert.equal(open(type), true, type);
+    assert.equal(open(type, { hidden: true }), false, type);
+  }
 });

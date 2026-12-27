@@ -102,7 +102,8 @@ export function studentCard(activity, { demoClass = false, now = new Date() } = 
   }
   // The test student gets its own run when it opens one (view as student).
   if (activity.can_try) action = { label: action?.label || 'Start', how: 'try' };
-  if (!action) facts.push('Your instructor has not set this up for you yet');
+  // Set up for the class, but without this student.
+  if (!action) facts.push('You have not been added to this yet. Ask your instructor.');
 
   return {
     kind,

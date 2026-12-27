@@ -139,7 +139,19 @@ async function inferTypesForList(activity, { load = loadActivitySourceLines, now
   return known.loading;
 }
 
+/**
+ * Whether a class's students see an activity: once it is set up for the class.
+ * Demos and playgrounds need no setting up, and in a demo class students form
+ * the groups themselves, which leaves only its tests to be set up.
+ */
+function openToStudents({ activityType, setUp, hidden, demoClass }) {
+  if (hidden) return false;
+  return setUp || activityType === 'demo' || activityType === 'playground'
+    || (demoClass && activityType !== 'test');
+}
+
 module.exports = {
+  openToStudents,
   normalizeActivityType,
   inferActivityTypeFromLines,
   inferAuthoredModeFromLines,

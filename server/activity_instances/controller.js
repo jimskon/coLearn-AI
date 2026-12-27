@@ -2649,7 +2649,8 @@ async function setActiveRotationModeForActivity(req, res) {
     const [result] = await db.query(
       `UPDATE activity_instances
        SET active_rotation_mode = ?
-       WHERE course_id = ? AND activity_id = ?`,
+       WHERE course_id = ? AND activity_id = ?
+         AND COALESCE(active_rotation_mode, '') <> 'sandbox'`,
       [mode, courseId, activityId]
     );
 

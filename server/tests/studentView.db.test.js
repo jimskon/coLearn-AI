@@ -93,6 +93,7 @@ test.before(async () => {
   app.use('/api/auth', require('../auth/routes'));
   app.use('/api/courses', require('../courses/routes'));
   app.use('/api/groups', require('../groups/routes'));
+  app.use('/api/activity-instances', require('../activity_instances/routes'));
   server = http.createServer(app).listen(0, '127.0.0.1');
   await new Promise((resolve) => { server.once('listening', resolve); });
   base = `http://127.0.0.1:${server.address().port}`;
@@ -183,6 +184,12 @@ test('it sees what students see, and its work stays its own', async () => {
   const loops = (await look()).find((a) => a.activity_id === ids.group);
   assert.equal(loops.instance_id, first.body.instanceId);
   assert.equal(loops.student_status, 'complete');
+
+  // Changing how the class's groups take turns leaves it a sandbox run.
+  const turns = await call(people.teacher, `activity-instances/by-activity/${ids.course}/${ids.group}/active-rotation-mode`,
+    { as: null, method: 'POST', body: { mode: 'group' } });
+  assert.equal(turns.body.updated, 1);
+  assert.ok((await sandboxRuns()).every((r) => r.active_rotation_mode === 'sandbox'));
 
   // Nothing of it reaches the instructor's or a real student's pages.
   const staff = (await call(people.teacher, `courses/${ids.course}/overview`, { as: null })).body;

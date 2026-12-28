@@ -179,7 +179,7 @@ router.get('/summary/:courseId/:activityId', async (req, res) => {
   try {
     const scope = await summaryScope(req, res);
     if (!scope) return;
-    const { _runs, ...summary } = await activitySummary(db, scope.courseId, scope.activityId);
+    const { _runs, _sourceText, ...summary } = await activitySummary(db, scope.courseId, scope.activityId);
     const ai = await savedActivityAiSummary(db, scope.courseId, scope.activityId);
     res.json({ ...summary, ai });
   } catch (err) {

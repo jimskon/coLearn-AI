@@ -4,7 +4,7 @@
 // a group in the Observation view, stored with what the system knew at that
 // moment so tags can later be compared with pause and activity data.
 
-const { loadMeta } = require('./trace');
+const { loadMeta, loadVersions, atVersion } = require('./trace');
 const { filterAccessibleCourses } = require('./access');
 const { SLICE_SECONDS } = require('./activityRecorder');
 
@@ -39,7 +39,8 @@ async function observationContext(db, inst) {
        FROM pogil_activities WHERE id = ?`,
     [inst.activityId]
   );
-  const meta = activity ? await loadMeta(activity) : null;
+  const version = (await loadVersions(db, [inst.versionId])).get(inst.versionId);
+  const meta = activity ? await loadMeta(version ? atVersion(activity, version) : activity) : null;
   const hasCode = !!meta && [...meta.questions.values()].some((q) => q.groupNum === groupNum && q.hasCode);
 
   const [lastSlice] = await optionalQuery(
@@ -98,7 +99,7 @@ async function createObservation(db, user, { instanceId, label }) {
 
   const [[inst]] = await db.query(
     `SELECT id, course_id AS courseId, activity_id AS activityId, completed_groups AS completedGroups,
-            total_groups AS totalGroups, active_student_id AS activeStudentId
+            total_groups AS totalGroups, active_student_id AS activeStudentId, activity_version_id AS versionId
        FROM activity_instances WHERE id = ?`,
     [id]
   );

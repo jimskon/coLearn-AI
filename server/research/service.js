@@ -8,7 +8,6 @@ const { reconstructInstance, DEFAULT_OPTIONS } = require('./reconstruct');
 const { computeResearchMetrics, sizeBucket, SIZE_BUCKETS } = require('./metrics');
 const { buildDataset, toCsv, toJsonl, JSONL_DATASETS } = require('./exports');
 const { pseudonym, researchSecret } = require('./pseudonym');
-const { loadActivitySourceById } = require('../utils/activityContent');
 const { recordAuditEvent } = require('../utils/auditLogger');
 const { envTokens } = require('../utils/runtimeFeatures');
 
@@ -34,7 +33,7 @@ function selectActivityTypes(trace, activityTypes) {
   const byType = {};
   let left = 0;
   const instances = trace.instances.filter((i) => {
-    const type = trace.activities.get(i.activityId)?.activityType || 'group';
+    const type = (i.meta || trace.activities.get(i.activityId))?.activityType || 'group';
     byType[type] = (byType[type] || 0) + 1;
     if (allowed.has(type)) return true;
     left += 1;
@@ -104,7 +103,8 @@ function runStatus(rec, instance) {
 function buildRuns(trace, reconstructOptions = {}) {
   const runs = [];
   for (const instance of trace.instances) {
-    const activity = trace.activities.get(instance.activityId);
+    // The text this group worked on, which may be older than the activity's.
+    const meta = instance.meta || trace.activities.get(instance.activityId)?.meta || { questions: new Map() };
     const members = trace.membersByInstance.get(instance.id) || [];
     const studentIds = new Set(members.filter((m) => m.isStudent).map((m) => m.studentId));
     const groupRoles = new Map(members.filter((m) => m.isStudent).map((m) => [m.studentId, m.groupRole || null]));
@@ -114,7 +114,7 @@ function buildRuns(trace, reconstructOptions = {}) {
       rows: trace.rowsByInstance.get(instance.id) || [],
       events: trace.eventsByInstance.get(instance.id) || [],
       slices: trace.slicesByInstance?.get(instance.id) || [],
-      meta: activity?.meta || { questions: new Map() },
+      meta,
       options: reconstructOptions,
     });
     runs.push({
@@ -125,6 +125,8 @@ function buildRuns(trace, reconstructOptions = {}) {
       groupSize: studentIds.size,
       studentIds,
       groupRoles,
+      meta,
+      versionNumber: instance.versionNumber ?? null,
       status: runStatus(rec, instance),
       rec,
     });
@@ -362,7 +364,9 @@ async function activitySummary(db, courseId, activityId) {
     questions,
     groups,
     excluded: trace.excluded,
-    _runs: runs, // used by the AI summary; removed before sending
+    // Used by the AI summary; removed before sending.
+    _runs: runs,
+    _sourceText: meta.sourceText || '',
   };
 }
 
@@ -392,8 +396,7 @@ async function generateActivityAiSummary(db, req, courseId, activityId, requestJ
   const runs = summary._runs;
   if (!runs.length) throw Object.assign(new Error('No student groups to summarize'), { status: 400 });
 
-  const source = await loadActivitySourceById(db, activityId).catch(() => null);
-  let sourceText = String(source?.text || '');
+  let sourceText = String(summary._sourceText || '');
   if (sourceText.length > MAX_SOURCE_CHARS) sourceText = `${sourceText.slice(0, MAX_SOURCE_CHARS)}\n…(truncated)`;
 
   const round = (x) => (x == null ? null : Math.round(x));

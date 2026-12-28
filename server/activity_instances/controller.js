@@ -4,6 +4,7 @@ const { google } = require('googleapis');
 const { authorize } = require('../utils/googleAuth');
 const { inferActivityTypeFromActivity, inferActivityTypeFromLines, inferAuthoredModeFromLines } = require('../utils/activityType');
 const { loadActivitySourceLines } = require('../utils/activityContent');
+const { RUN_SOURCE, RUN_SOURCE_FROM, loadRunSource, openRunSource } = require('../activities/versions');
 const { gradeTestQuestion } = require('../ai/controller');
 const { practiceMultipleChoiceHint } = require('../ai/grading');
 const { deleteAbandonedInstances } = require('../utils/emptyInstances');
@@ -539,6 +540,7 @@ async function clearResponsesForInstance(req, res) {
     await db.query(
 	      `UPDATE activity_instances
 	   SET submitted_at      = NULL,
+	       activity_version_id = NULL,
 	       graded_at         = NULL,
 	       review_complete   = 0,
 	       reviewed_at       = NULL,
@@ -596,10 +598,7 @@ async function resetPracticeAttempt(req, res) {
   try {
     await ensureAssignmentDueSchema();
     const [[inst]] = await conn.query(
-      `SELECT ai.course_id AS courseId, a.sheet_url, a.source_type, a.content_text, a.is_test
-         FROM activity_instances ai
-         JOIN pogil_activities a ON ai.activity_id = a.id
-        WHERE ai.id = ?`,
+      `SELECT ai.course_id AS courseId, ${RUN_SOURCE} FROM ${RUN_SOURCE_FROM} WHERE ai.id = ?`,
       [instanceId]
     );
     if (!inst) return res.status(404).json({ error: 'Activity instance not found' });
@@ -632,6 +631,7 @@ async function resetPracticeAttempt(req, res) {
     await conn.query(
       `UPDATE activity_instances
           SET submitted_at    = NULL,
+              activity_version_id = NULL,
               submitted_late  = 0,
               graded_at       = NULL,
               review_complete = 0,
@@ -842,23 +842,18 @@ async function deleteActivityInstance(req, res) {
 async function getParsedActivityDoc(req, res) {
   const { instanceId } = req.params;
   try {
-    const [rows] = await db.query(`
-      SELECT a.id, a.sheet_url, a.source_type, a.content_text, a.is_test
-      FROM activity_instances ai
-      JOIN pogil_activities a ON ai.activity_id = a.id
-      WHERE ai.id = ?
-    `, [instanceId]);
-
-    if (!rows.length) {
+    // A student opening the run settles which version the group works on.
+    const load = req.user?.role === 'student' ? openRunSource : loadRunSource;
+    const source = await load(db, instanceId);
+    if (!source) {
       return res.status(404).json({ error: 'Activity source not found' });
     }
 
-    const activity = rows[0];
-    let lines = await loadActivitySourceLines(activity);
+    let { lines } = source;
     const elevatedRole = ['creator', 'instructor', 'root'].includes(
       String(req.user?.role || '').toLowerCase()
     );
-    if (Number(activity?.is_test) === 1 && !elevatedRole) {
+    if (Number(source.run.is_test) === 1 && !elevatedRole) {
       lines = redactMultipleChoiceAnswers(lines);
     }
 
@@ -1182,10 +1177,8 @@ async function getActivityInstanceById(req, res) {
     }
 
     const [[activitySource]] = await db.query(
-      `SELECT source_type, content_text, sheet_url
-       FROM pogil_activities
-       WHERE id = ?`,
-      [instance.activity_id]
+      `SELECT ${RUN_SOURCE} FROM ${RUN_SOURCE_FROM} WHERE ai.id = ?`,
+      [id]
     );
 
     if (activitySource) {
@@ -2091,9 +2084,8 @@ async function submitGroupResponses(req, res) {
     // ---- 4) Recompute cached progress from DB state ----
     const [[meta]] = await conn.query(
       `SELECT ai.total_groups, ai.completed_groups, ai.active_rotation_mode,
-              a.sheet_url, a.source_type, a.content_text
-       FROM activity_instances ai
-       JOIN pogil_activities a ON a.id = ai.activity_id
+              ${RUN_SOURCE}
+       FROM ${RUN_SOURCE_FROM}
        WHERE ai.id = ?`,
       [instanceId]
     );
@@ -2716,10 +2708,7 @@ async function refreshTotalGroups(req, res) {
   try {
     // 1) Look up the activity source for this instance
     const [[row]] = await db.query(
-      `SELECT ai.activity_id, a.sheet_url, a.source_type, a.content_text, a.is_test
-       FROM activity_instances ai
-       JOIN pogil_activities a ON ai.activity_id = a.id
-       WHERE ai.id = ?`,
+      `SELECT ai.activity_id, ${RUN_SOURCE} FROM ${RUN_SOURCE_FROM} WHERE ai.id = ?`,
       [instanceId]
     );
 
@@ -2928,10 +2917,7 @@ async function updateAssignmentDueAt(req, res) {
 // Helper: flatten Google doc into trimmed lines (same as you already do)
 async function loadTestQuestionsForInstance(instanceId) {
   const [[row]] = await db.query(
-    `SELECT ai.activity_id, a.sheet_url, a.source_type, a.content_text
-     FROM activity_instances ai
-     JOIN pogil_activities a ON ai.activity_id = a.id
-     WHERE ai.id = ?`,
+    `SELECT ai.activity_id, ${RUN_SOURCE} FROM ${RUN_SOURCE_FROM} WHERE ai.id = ?`,
     [instanceId]
   );
 
@@ -3142,10 +3128,7 @@ async function submitTest(req, res) {
     }
 
     const [[sourceRow]] = await conn.query(
-      `SELECT a.sheet_url, a.source_type, a.content_text, a.is_test
-         FROM activity_instances ai
-         JOIN pogil_activities a ON ai.activity_id = a.id
-        WHERE ai.id = ?`,
+      `SELECT ${RUN_SOURCE} FROM ${RUN_SOURCE_FROM} WHERE ai.id = ?`,
       [instanceId]
     );
     const sourceLines = sourceRow ? await loadActivitySourceLines(sourceRow) : [];

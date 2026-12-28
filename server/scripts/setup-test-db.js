@@ -186,7 +186,9 @@ async function main() {
         ADD COLUMN IF NOT EXISTS test_focus_loss_count INT NOT NULL DEFAULT 0,
         ADD COLUMN IF NOT EXISTS test_focus_enforcement TINYINT(1) NOT NULL DEFAULT 0,
         ADD COLUMN IF NOT EXISTS randomize_order TINYINT(1) NOT NULL DEFAULT 0,
-        ADD COLUMN IF NOT EXISTS ended_at DATETIME NULL DEFAULT NULL;
+        ADD COLUMN IF NOT EXISTS ended_at DATETIME NULL DEFAULT NULL,
+        ADD COLUMN IF NOT EXISTS active_rotation_mode VARCHAR(16) NOT NULL DEFAULT 'submit',
+        ADD COLUMN IF NOT EXISTS sandbox_owner_id INT DEFAULT NULL;
 
       CREATE TABLE IF NOT EXISTS audit_log (
         id INT AUTO_INCREMENT PRIMARY KEY,
@@ -225,6 +227,10 @@ async function main() {
           FOREIGN KEY (activity_instance_id) REFERENCES activity_instances(id) ON DELETE SET NULL
       );
     `);
+
+    // Saved activity versions, which every run is read through.
+    const { up } = require('../../migrations/031_2026-12-28_add_activity_versions');
+    await up(connection);
 
     console.log(`Prepared test database ${DB_NAME}.`);
   } finally {

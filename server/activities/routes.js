@@ -131,6 +131,10 @@ router.get('/check-access', requireRealStaff, async (req, res) => {
 
 router.get('/:id/source', editor, controller.getActivitySource);
 router.put('/:id/source', editor, controller.saveActivitySource);
+router.get('/:id/versions', editor, controller.getVersions);
+router.get('/:id/versions/:number', editor, controller.getVersionText);
+router.post('/:id/versions/:number/restore', editor, controller.restoreVersion);
+router.post('/:id/move-groups', editor, controller.moveGroupsToCurrent);
 router.put('/:id/edit-lease', editor, controller.acquireActivityEditLease);
 router.post('/:id/edit-lease/heartbeat', editor, controller.heartbeatActivityEditLease);
 router.delete('/:id/edit-lease', editor, controller.releaseActivityEditLease);

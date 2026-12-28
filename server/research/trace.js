@@ -23,7 +23,10 @@ const AUDIT_TYPES = [
 const metaCache = new Map();
 
 async function loadMeta(activity) {
-  const key = `${activity.id}:${activity.source_revision ?? ''}:${activity.source_updated_at ?? ''}:${activity.is_test ?? ''}`;
+  // A saved version never changes; the activity itself is cached per revision.
+  const key = activity.version_id
+    ? `v${activity.version_id}:${activity.is_test ?? ''}`
+    : `${activity.id}:${activity.source_revision ?? ''}:${activity.source_updated_at ?? ''}:${activity.is_test ?? ''}`;
   if (metaCache.has(key)) return metaCache.get(key);
   let lines = [];
   let available = true;
@@ -46,6 +49,21 @@ async function loadMeta(activity) {
   metaCache.set(key, meta);
   return meta;
 }
+
+/** Saved versions (activities/versions.js) by id. */
+async function loadVersions(db, ids) {
+  const wanted = [...new Set(ids.filter(Boolean))];
+  if (!wanted.length) return new Map();
+  const [rows] = await db.query(
+    'SELECT id, version_number AS number, content_text AS text FROM activity_versions WHERE id IN (?)',
+    [wanted]
+  );
+  return new Map(rows.map((v) => [v.id, v]));
+}
+
+const atVersion = (activity, version) => ({
+  ...activity, version_id: version.id, source_type: 'local', content_text: version.text,
+});
 
 const toMs = (value) => (value == null ? null : new Date(value).getTime());
 
@@ -76,7 +94,8 @@ async function loadResearchTrace(db, { courseIds, from = null, to = null, activi
     `SELECT ai.id, ai.course_id AS courseId, ai.activity_id AS activityId,
             ai.group_number AS groupNumber, ai.start_time AS startTime,
             ai.sandbox_owner_id AS sandboxOwnerId, COALESCE(a.is_test, 0) AS isTest,
-            ai.progress_status AS progressStatus, ai.ended_at AS endedAt
+            ai.progress_status AS progressStatus, ai.ended_at AS endedAt,
+            ai.activity_version_id AS versionId
        FROM activity_instances ai
        JOIN pogil_activities a ON a.id = ai.activity_id
       WHERE ai.course_id IN (?)${activityId ? ' AND ai.activity_id = ?' : ''}`,
@@ -191,10 +210,19 @@ async function loadResearchTrace(db, { courseIds, from = null, to = null, activi
        FROM pogil_activities WHERE id IN (?)`,
     [activityIds]
   );
+  // Each run is read against the version its group worked on. An activity's
+  // own entry describes the newest text any of these runs used.
+  const versions = await loadVersions(db, instances.map((i) => i.versionId));
   const activities = new Map();
   for (const a of activityRows) {
-    const meta = await loadMeta(a);
-    activities.set(a.id, { id: a.id, name: a.name, title: a.title, activityType: meta.activityType, meta });
+    const runs = instances.filter((i) => i.activityId === a.id);
+    for (const run of runs) {
+      const version = versions.get(run.versionId);
+      run.versionNumber = version?.number ?? null;
+      run.meta = await loadMeta(version ? atVersion(a, version) : a);
+    }
+    const newest = runs.reduce((x, y) => ((y.versionNumber ?? Infinity) > (x.versionNumber ?? Infinity) ? y : x));
+    activities.set(a.id, { id: a.id, name: a.name, title: a.title, activityType: newest.meta.activityType, meta: newest.meta });
   }
 
   const userIds = new Set();
@@ -218,4 +246,4 @@ async function loadResearchTrace(db, { courseIds, from = null, to = null, activi
   };
 }
 
-module.exports = { loadResearchTrace, loadMeta, RESEARCH_KEY_REGEXP };
+module.exports = { loadResearchTrace, loadMeta, loadVersions, atVersion, RESEARCH_KEY_REGEXP };

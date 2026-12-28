@@ -129,6 +129,17 @@ All recording is fire-and-forget and never blocks or fails a classroom request. 
 
 These records exist only from the day they were deployed. Runs that began before then are labeled as having **no** or **partial** turn data, and turn-based statistics leave them out; submit-based statistics (AI gating, revision, submit balance) cover all history.
 
+### Activity versions
+
+Every change to an activity's text is kept as a version (`activity_versions`, migration `031`); **History** in the editor lists them, shows what changed, and restores one as a new version.
+
+- A group works on one version from the moment a student first opens it (`activity_instances.activity_version_id`). Later edits never change what it sees, how it is graded, or how its answers read in research. Groups nobody has opened follow the activity.
+- To give a class a correction, use **Move … to version N** in History: groups still working, or finished tests that will be regraded with a corrected key. Answers are stored by question number, so this suits corrections, not added or reordered questions.
+- Demos and sandbox runs always show the current text. Clearing a run or a practice test starts it over on the current version.
+- An activity that is still a linked Google Doc gets a version when a student opens it, from the Doc's text at that moment.
+
+Code that reads an activity for a group must go through `server/activities/versions.js` (`RUN_SOURCE`, `loadRunSource`), and code that changes the text through `changeActivityText`.
+
 ### Research Statistics pages (`/research`, "Research" in the navigation bar)
 
 1. Choose courses, and optionally a date range, group size, question type, and idle threshold (default 10 minutes: longer gaps count only up to the threshold).
@@ -150,7 +161,7 @@ Every rate shows its numerator and denominator (for example *23.2% · 527 / 2,26
 | `group_participation.csv` | Run: submit and turn balance, skipped turns, interventions, question outcomes, time |
 | `student_longitudinal.csv` | Student per run: submits, share of group submits, attempts and decisions, turns |
 
-Students, groups, and instructors appear only as pseudonymous IDs (`S-…`, `G-…`, `I-…`, HMAC with `RESEARCH_ID_SECRET`), the same in every export; names and emails are never exported. Times are UTC. Turn columns are blank for runs without full turn data.
+Students, groups, and instructors appear only as pseudonymous IDs (`S-…`, `G-…`, `I-…`, HMAC with `RESEARCH_ID_SECRET`), the same in every export; names and emails are never exported. Times are UTC. Turn columns are blank for runs without full turn data. `activity_version` is the saved version of the activity the group worked on (blank if it follows the current text), and every statistic reads a group's answers against that version.
 
 **Checking one run:** `GET /api/research/runs/<instanceId>` returns how a single run was reconstructed (submits, attempts and outcomes, turns, interventions), for comparing against what happened in class.
 

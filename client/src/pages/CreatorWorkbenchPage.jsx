@@ -18,6 +18,7 @@ import {
   ArrowUp,
   Check2,
   ChatDots,
+  ClockHistory,
   Eye,
   GearFill,
   PencilSquare,
@@ -51,6 +52,8 @@ import { COGNITIVE_TAG_OPTIONS, QUESTION_TYPE_OPTIONS } from '../utils/questionT
 import { readActivitySettings, readAiMode, writeActivitySettings, writeAiMode } from '../utils/activitySettings';
 import ActivitySettingsModal from '../components/creator/ActivitySettingsModal';
 import SettingNote from '../components/creator/SettingNote';
+import VersionHistoryModal from '../components/creator/VersionHistoryModal';
+import { behindNotice } from '../utils/versions';
 
 const { closesBlock } = codeBlockFamilies;
 const { diffActivityStructure, describeRemovals } = activityStructureDiff;
@@ -676,6 +679,8 @@ export default function CreatorWorkbenchPage() {
   const [showPreviewInspector, setShowPreviewInspector] = useState(true);
   const [showIssuesModal, setShowIssuesModal] = useState(false);
   const [showRemoteSync, setShowRemoteSync] = useState(false);
+  const [showHistory, setShowHistory] = useState(false);
+  const [groupsNotice, setGroupsNotice] = useState(''); // groups still on the version before the last save
   const [remoteStatus, setRemoteStatus] = useState(null);
   const [remoteBusy, setRemoteBusy] = useState(false);
   const [remoteError, setRemoteError] = useState('');
@@ -1589,6 +1594,7 @@ export default function CreatorWorkbenchPage() {
       }));
       setSavedSourceText(sourceText);
       setSavedSourceRevision(Number(data?.metadata?.source_revision ?? data?.source_revision ?? savedSourceRevision ?? 0));
+      setGroupsNotice(behindNotice(data?.groups_behind));
       setNotice(activity?.sheet_url
         ? 'Saved locally. Open Remote Copy to publish this version to Google.'
         : 'Saved.');
@@ -1597,6 +1603,25 @@ export default function CreatorWorkbenchPage() {
     } finally {
       setSaveBusy(false);
     }
+  };
+
+  // The text a version restore made current, already saved by the server.
+  const showRestored = (data) => {
+    setRawText(data.text);
+    setSavedSourceText(data.text);
+    setSavedSourceRevision(Number(data.source_revision));
+    setVisualUndoStack([]);
+    compileText(data.text);
+    setActivity((prev) => ({
+      ...(prev || {}),
+      title: data.title || prev?.title,
+      content_text: data.text,
+      source_type: 'local',
+      source_updated_at: data.source_updated_at,
+      source_revision: data.source_revision,
+      source_origin: data.source_origin,
+    }));
+    setGroupsNotice('');
   };
 
   const loadRemoteStatus = async () => {
@@ -1644,7 +1669,7 @@ export default function CreatorWorkbenchPage() {
 
   const importRemoteSource = async () => {
     if (!activity?.id || editLockedByAnotherUser) return;
-    if (!window.confirm('Replace the local activity markup with the current Google Doc text? This cannot be undone from this dialog.')) return;
+    if (!window.confirm('Replace the local activity markup with the current Google Doc text? The text it replaces stays in History.')) return;
     setRemoteBusy(true);
     setRemoteError('');
     try {
@@ -2481,6 +2506,14 @@ export default function CreatorWorkbenchPage() {
       </div>
 
       {notice ? <Alert variant="info" className="py-2 mb-2">{notice}</Alert> : null}
+      {groupsNotice ? (
+        <Alert variant="info" className="py-2 mb-2" dismissible onClose={() => setGroupsNotice('')}>
+          {groupsNotice}{' '}
+          <Alert.Link as="button" type="button" className="btn btn-link p-0 align-baseline" onClick={() => setShowHistory(true)}>
+            Move them to this version
+          </Alert.Link>
+        </Alert>
+      ) : null}
       {error ? <Alert variant="danger" className="py-2 mb-2">{error}</Alert> : null}
       {editLockedByAnotherUser ? (
         <Alert variant="warning" className="py-2 mb-2">
@@ -2867,11 +2900,16 @@ export default function CreatorWorkbenchPage() {
               {activeIssues.length ? <Badge bg={activeIssues.some((issue) => issue.severity === 'error') ? 'danger' : 'warning'}>{activeIssues.length} issue{activeIssues.length === 1 ? '' : 's'}</Badge> : <Badge bg="success">Clean</Badge>}
               {activity?.id ? (
                 <Badge bg={hasUnsavedChanges ? 'warning' : 'secondary'} text={hasUnsavedChanges ? 'dark' : undefined}>
-                  {hasUnsavedChanges ? 'Unsaved browser changes' : `Saved · revision ${savedSourceRevision ?? 0}`}
+                  {hasUnsavedChanges ? 'Unsaved browser changes' : 'Saved'}
                 </Badge>
               ) : null}
             </div>
             <div className="d-flex gap-2">
+              {activity?.id && !isDemoCreator ? (
+                <Button size="sm" variant="outline-secondary" onClick={() => setShowHistory(true)} title="Every saved version of this activity">
+                  <ClockHistory className="me-1" /> History
+                </Button>
+              ) : null}
               {activity?.sheet_url ? (
                 <Button size="sm" variant="outline-secondary" onClick={openRemoteSync} disabled={!!proposal || editLockedByAnotherUser}>
                   Remote Copy
@@ -3840,6 +3878,18 @@ export default function CreatorWorkbenchPage() {
           ))}
         </Modal.Body>
       </Modal>
+      <VersionHistoryModal
+        show={showHistory}
+        onHide={() => setShowHistory(false)}
+        activityId={activity?.id}
+        revision={savedSourceRevision}
+        leaseToken={() => editLeaseTokenRef.current}
+        blocked={editLockedByAnotherUser
+          ? 'Someone else is editing this activity, so a version cannot be restored now.'
+          : hasUnsavedChanges ? 'Save or undo your changes before restoring a version.' : ''}
+        onRestored={showRestored}
+        onMoved={() => setGroupsNotice('')}
+      />
       <Modal show={showRemoteSync} onHide={() => setShowRemoteSync(false)} centered>
         <Modal.Header closeButton>
           <Modal.Title>Remote Google Doc</Modal.Title>

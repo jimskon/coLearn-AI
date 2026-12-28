@@ -2,6 +2,7 @@ const db = require('../db');
 const { toPlain } = require('../utils/dbHelpers');
 const { extractGoogleFileId } = require('../utils/googleIds');
 const { fetchGoogleDocLinesByUrl, sourceHash } = require('../utils/activityContent');
+const { changeActivityText, ensureFirstVersion, keepNewActivity } = require('../activities/versions');
 const activityCreator = require('../utils/activityCreator');
 const { inferAuthoredModeFromActivity } = require('../utils/activityType');
 const { ensureDemoModeSchema } = require('../utils/demoModeSchema');
@@ -244,6 +245,7 @@ exports.createActivityForClass = async (req, res) => {
       ]
     );
 
+    await keepNewActivity(db, result.insertId, req.user?.id || null);
     const [[created]] = await db.query(
       'SELECT source_updated_at FROM pogil_activities WHERE id = ?',
       [result.insertId]
@@ -298,6 +300,8 @@ exports.updateActivityForClass = async (req, res) => {
     const previousUrl = String(existing.sheet_url || '').trim();
     const nextUrl = String(sheet_url || '').trim();
     const linkedDocumentChanged = previousUrl !== nextUrl;
+    // Past groups read the old Doc's text, so keep it before the link changes.
+    if (linkedDocumentChanged && previousUrl) await ensureFirstVersion(db, existing.id);
 
     await db.query(
       `UPDATE pogil_activities
@@ -408,20 +412,23 @@ exports.replaceActivitiesBundle = async (req, res) => {
       const orderIndex = Number.isFinite(Number(item?.order_index)) ? Number(item.order_index) : null;
       const localHash = sourceType === 'local' ? sourceHash(contentText) : null;
 
-      await db.query(
-        `UPDATE pogil_activities
-            SET title = ?,
-                content_text = ?,
-                source_type = ?,
-                sheet_url = ?,
-                order_index = COALESCE(?, order_index),
-                source_updated_at = NOW(3),
-                source_revision = source_revision + 1,
-                source_origin = 'bundle_replace',
-                local_source_hash = ?,
-                remote_source_hash = CASE WHEN ? = 'remote' THEN remote_source_hash ELSE NULL END
-          WHERE id = ?`,
-        [title, contentText, sourceType, sheetUrl, orderIndex, localHash, sourceType, activityId]
+      await changeActivityText(
+        db, activityId, { origin: 'bundle_replace', savedBy: req.user?.id || null },
+        async (conn) => (await conn.query(
+          `UPDATE pogil_activities
+              SET title = ?,
+                  content_text = ?,
+                  source_type = ?,
+                  sheet_url = ?,
+                  order_index = COALESCE(?, order_index),
+                  source_updated_at = NOW(3),
+                  source_revision = source_revision + 1,
+                  source_origin = 'bundle_replace',
+                  local_source_hash = ?,
+                  remote_source_hash = CASE WHEN ? = 'remote' THEN remote_source_hash ELSE NULL END
+            WHERE id = ?`,
+          [title, contentText, sourceType, sheetUrl, orderIndex, localHash, sourceType, activityId]
+        ))[0]
       );
 
       replaced.push({ id: activityId, name: existing.name, title, response_count: responseCount });
@@ -852,6 +859,7 @@ exports.createCreatorDraft = async (req, res) => {
         normalizedMode === 'test' ? 1 : 0,
       ]
     );
+    await keepNewActivity(db, result.insertId, req.user?.id || null);
 
     return res.status(201).json({
       id: Number(result.insertId),
@@ -994,6 +1002,7 @@ async function insertImportedActivity({
        VALUES (?, ?, ?, 'local', ?, ?, ?, ?)`,
       [name, title, null, contentText, orderIndex, classId, createdBy]
     );
+    await keepNewActivity(db, result.insertId, createdBy);
 
     return {
       id: Number(result.insertId),

@@ -5,7 +5,7 @@
 // "past this section's time"), and the time of last activity (idle timer).
 
 const { buildSubmits } = require('./reconstruct');
-const { loadMeta } = require('./trace');
+const { loadMeta, loadVersions, atVersion } = require('./trace');
 const { SLICE_SECONDS } = require('./activityRecorder');
 const { pauseIntervals } = require('./pauses');
 
@@ -90,7 +90,8 @@ function buildLiveGroup({ rows = [], events = [], slices = [], observations = []
 async function liveForActivity(db, courseId, activityId) {
   const [instances] = await db.query(
     `SELECT id, group_number AS groupNumber, active_student_id AS activeStudentId,
-            completed_groups AS completedGroups, total_groups AS totalGroups, progress_status AS progressStatus
+            completed_groups AS completedGroups, total_groups AS totalGroups, progress_status AS progressStatus,
+            activity_version_id AS versionId
        FROM activity_instances
       WHERE course_id = ? AND activity_id = ? AND sandbox_owner_id IS NULL`,
     [courseId, activityId]
@@ -100,10 +101,19 @@ async function liveForActivity(db, courseId, activityId) {
        FROM pogil_activities WHERE id = ?`,
     [activityId]
   );
-  const meta = activity ? await loadMeta(activity) : { groups: [], sections: [], plannedMinutes: null };
   const result = { now: Date.now(), sliceSeconds: SLICE_SECONDS, slicesAvailable: true, observationsAvailable: true, groups: [] };
   if (!instances.length) return result;
   const ids = instances.map((i) => i.id);
+  // Each group's own version of the activity.
+  const versions = await loadVersions(db, instances.map((i) => i.versionId));
+  const metaFor = new Map();
+  for (const i of instances) {
+    const version = versions.get(i.versionId);
+    if (metaFor.has(version?.id)) continue;
+    metaFor.set(version?.id, activity
+      ? await loadMeta(version ? atVersion(activity, version) : activity)
+      : { groups: [], sections: [], plannedMinutes: null });
+  }
 
   const [rows] = await db.query(
     `SELECT id, activity_instance_id AS instanceId, submit_id AS submitId, question_id AS questionId,
@@ -164,17 +174,18 @@ async function liveForActivity(db, courseId, activityId) {
   }));
   const slicesBy = byInstance(sliceRows.map((s) => ({ ...s, at: toMs(s.sliceStart) })));
   const observationsBy = byInstance(observationRows.map((o) => ({ ...o, at: toMs(o.observedAt) })));
-  const groupHasCode = (groupNum) => [...(meta.questions?.values?.() || [])].some((q) => q.groupNum === groupNum && q.hasCode);
+  const groupHasCode = (meta, groupNum) => [...(meta.questions?.values?.() || [])].some((q) => q.groupNum === groupNum && q.hasCode);
 
   result.groups = instances.map((inst) => {
     const currentGroupNum = Math.min((inst.completedGroups || 0) + 1, inst.totalGroups || Infinity);
+    const meta = metaFor.get(versions.get(inst.versionId)?.id);
     return {
       instanceId: inst.id,
       groupNumber: inst.groupNumber,
       activeStudentId: inst.activeStudentId,
       progressStatus: inst.progressStatus,
       currentGroupNum,
-      currentGroupHasCode: groupHasCode(currentGroupNum),
+      currentGroupHasCode: groupHasCode(meta, currentGroupNum),
       totalGroups: inst.totalGroups,
       ...buildLiveGroup({
         rows: rowsBy.get(inst.id) || [],

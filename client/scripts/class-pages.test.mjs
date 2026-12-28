@@ -24,7 +24,7 @@ test('terms run from the newest back, in school-year order', () => {
 test('every kind of work is on exactly one tab', () => {
   const tabsOf = (a) => WORK_TABS.filter((t) => t.kinds.includes(kindOf(a))).map((t) => t.id);
   const expected = {
-    group: 'activities', assignment: 'assignments', test: 'tests', practice: 'tests', demo: 'demos', playground: 'demos',
+    group: 'activities', assignment: 'assignments', test: 'tests', practice: 'tests', demo: 'demos',
   };
   assert.deepEqual(Object.keys(expected).sort(), Object.keys(KIND_LABELS).sort());
   for (const [mode, tab] of Object.entries(expected)) assert.deepEqual(tabsOf(act(mode)), [tab], mode);
@@ -39,7 +39,7 @@ test('a student is offered the next step for each kind of activity', () => {
   assert.equal(label(act('group')), 'Start');
   assert.equal(label(act('group', { student_status: 'in_progress' })), 'Continue');
   assert.equal(label(act('group', { student_status: 'complete' })), 'Review');
-  assert.equal(label(act('playground', { instance_id: null })), 'Open');
+  assert.equal(label(act('demo', { instance_id: null })), 'Open');
   assert.equal(label(act('group', { instance_id: null }), { demoClass: true }), 'Join a group');
   const waiting = studentCard(act('assignment', { instance_id: null }), { now });
   assert.equal(waiting.action, null);

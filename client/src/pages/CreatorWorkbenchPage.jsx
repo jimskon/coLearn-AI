@@ -619,7 +619,7 @@ export default function CreatorWorkbenchPage() {
   const [rawText, setRawText] = useState('');
   const declaredSourceMode = useMemo(() => {
     const match = String(rawText || '').match(/^\s*\\mode\{([^}]+)\}/mi);
-    return match ? String(match[1] || '').trim().toLowerCase() : '';
+    return match ? activityGrammar.canonicalMode(match[1]) || match[1].trim().toLowerCase() : '';
   }, [rawText]);
   const normalizedDraftMode = declaredSourceMode || String(draft.mode || '').trim().toLowerCase();
   const isTestDraft = normalizedDraftMode === 'test';
@@ -629,13 +629,11 @@ export default function CreatorWorkbenchPage() {
     ? 'Lab Assignment'
     : isTestDraft
       ? 'Test'
-      : normalizedDraftMode === 'playground'
-        ? 'Playground'
-        : normalizedDraftMode === 'demo'
-          ? 'Demo'
-          : normalizedDraftMode === 'practice'
-            ? 'Practice Test'
-            : 'Group Activity';
+      : normalizedDraftMode === 'demo'
+        ? 'Demo'
+        : normalizedDraftMode === 'practice'
+          ? 'Practice Test'
+          : 'Group Activity';
   const [blocks, setBlocks] = useState([]);
   const [parseIssues, setParseIssues] = useState([]);
   const [fileContents, setFileContents] = useState({});
@@ -2550,7 +2548,6 @@ export default function CreatorWorkbenchPage() {
                       <Form.Label>Mode</Form.Label>
                       <Form.Select value={draft.mode} onChange={(event) => handleDraftChange('mode', event.target.value)}>
                         <option value="group">Group</option>
-                        <option value="playground">Playground</option>
                         <option value="demo">Demo</option>
                         <option value="test">Test</option>
                         <option value="assignment">Assignment</option>

@@ -18,7 +18,7 @@ const BREAK_MINUTES = { min: 5, max: 24 * 60 };
 const SESSION_MINUTES = { min: 10, max: 24 * 60 };
 // Activity types (authored \mode) a study can include. Group activities only by
 // default. Tests are never included (they are also excluded by the is_test flag).
-const ACTIVITY_TYPES = ['group', 'assignment', 'practice', 'demo', 'playground'];
+const ACTIVITY_TYPES = ['group', 'assignment', 'practice', 'demo'];
 const DEFAULT_ACTIVITY_TYPES = ['group'];
 
 function parseActivityTypes(value) {

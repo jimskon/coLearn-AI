@@ -14,7 +14,6 @@ const ACTIVITY_TYPES = [
   { key: 'assignment', label: 'Assignment' },
   { key: 'practice', label: 'Practice' },
   { key: 'demo', label: 'Demo' },
-  { key: 'playground', label: 'Playground' },
 ];
 const DEFAULT_TYPES = 'group';
 

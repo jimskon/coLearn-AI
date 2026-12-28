@@ -94,7 +94,7 @@ export default function RunActivityWorkspace({
   handleSaveQuestionScores,
   handleSubmit,
   isSubmitting,
-  isPlaygroundMode,
+  isDemoMode,
   coachingStates = {},
   handleRegradeTest,
   handleMarkTestReviewed,
@@ -548,12 +548,12 @@ export default function RunActivityWorkspace({
                     {isSubmitting ? (
                       <>
                         <Spinner animation="border" size="sm" className="me-2" />
-                        {isPlaygroundMode ? 'Loading...' : 'Reading your work…'}
+                        {isDemoMode ? 'Loading...' : 'Reading your work…'}
                       </>
-                    ) : isPlaygroundMode ? 'Next' : 'Submit'}
+                    ) : isDemoMode ? 'Next' : 'Submit'}
                   </Button>
 
-                  {!isPlaygroundMode && coaching?.canContinue && (
+                  {!isDemoMode && coaching?.canContinue && (
                     <Button
                       variant={coaching.reply?.kind === 'follow_up' ? 'primary' : 'outline-secondary'}
                       className="ms-2"

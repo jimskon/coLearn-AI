@@ -12,8 +12,7 @@ The system supports:
 
 - Collaborative learning mode (AI-guided)
 - Test / quiz mode (graded)
-- Playground mode (all groups visible, saved per-student sandbox)
-- Demo mode (all groups visible, temporary disposable session)
+- Demo mode (try things out alone: no feedback or grade, and the work is saved)
 - Runnable Python blocks (with optional timeout)
 - Runnable Python Remote blocks (with optional timeout)
 - Runnable C++ blocks (with optional timeout)
@@ -44,8 +43,7 @@ All interactive content must appear inside a `\questiongroup`.
 | `\mode{group}` | Normal in-class group activity. This is also the default when no mode is set. | `\mode{group}` |
 | `\mode{assignment}` | Project-style lab assignment mode. Every milestone is visible, work is saved as a draft, and students submit the complete lab once at the end. | `\mode{assignment}` |
 | `\mode{test}` | Graded assessment mode. Same behavior as `\test`. | `\mode{test}` |
-| `\mode{playground}` | Instructor/student experimentation mode. All question groups are visible, there is no submit button, and each student edits a saved personal workspace. | `\mode{playground}` |
-| `\mode{demo}` | Temporary demo or conference mode. All question groups are visible, there is no submit button, and the session is meant to be disposable. | `\mode{demo}` |
+| `\mode{demo}` | Demonstration and exploration mode. Each student works alone, moves on with a **Next** button, and gets no feedback or grade. Needs no setting up. | `\mode{demo}` |
 | `\test` | Marks activity as graded assessment | `\test` |
 | `\section{...}` | Structural heading (non-interactive) | `\section{Introduction}` |
 
@@ -55,8 +53,7 @@ Notes:
 - `\mode{group}` is the normal collaborative activity mode: each question group must be submitted before the next one opens.
 - `\mode{assignment}` is for project-style lab assignments. It is a good fit for milestone-based work, code building, and revision over time. All question groups remain visible, AI coaching can be used while drafting, and there is one final **Submit Lab** action rather than a submit button for each group. After submission, scored questions show a preliminary grade and feedback until the instructor marks the lab reviewed. It usually skips the section structure unless the creator explicitly wants sections.
 - `\mode{test}` switches the activity into grading mode. `\test` is still supported as a legacy alias.
-- `\mode{playground}` opens every question group at once, hides submit controls, and saves each student's answers/code separately so the work can be revisited later.
-- `\mode{demo}` opens every question group at once, hides submit controls, and is intended for temporary or disposable demo sessions.
+- `\mode{demo}` is for showing something in class and letting students try it. Students can open it without groups being set up. Question groups open one at a time with a **Next** button, and each student's answers and code are saved so they can come back to them. `\mode{playground}` is an older name for the same mode and still works.
 - `\aicodeguidance` controls follow-ups, scope restrictions, checker tolerance, etc.
 - `\language{...}` sets the language that AI feedback and inline AI help must use. It is metadata and is hidden from students in the activity workspace. If omitted, English is used.
 - `\section` is structural only.

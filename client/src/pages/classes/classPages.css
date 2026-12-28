@@ -100,7 +100,7 @@ a.cp-list-row:hover { background: #fafbfc; }
 .cp-tag-group { background: #e3eeff; color: #1d4ed8; }
 .cp-tag-assignment { background: #ffedd5; color: #9a3412; }
 .cp-tag-test { background: #ccfbf1; color: #115e59; }
-.cp-tag-playground, .cp-tag-demo { background: #ede9fe; color: #5b21b6; }
+.cp-tag-demo { background: #ede9fe; color: #5b21b6; }
 .cp-tag-due { background: #fee4e2; color: #b42318; }
 .cp-tag-hidden { background: #fff; box-shadow: inset 0 0 0 1px #b8c0cc; color: #3a404b; }
 .cp-progress { height: 6px; background: #eef0f3; border-radius: 3px; overflow: hidden; }

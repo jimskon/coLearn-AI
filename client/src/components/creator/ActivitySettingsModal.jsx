@@ -11,7 +11,6 @@ const MODES = [
   ['assignment', 'Lab assignment'],
   ['practice', 'Practice test'],
   ['demo', 'Demo'],
-  ['playground', 'Playground'],
 ];
 
 /** The settings of the whole activity, read from and written to its markup. */

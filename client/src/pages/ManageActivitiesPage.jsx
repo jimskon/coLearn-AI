@@ -121,26 +121,22 @@ function ModeBadge({ activity }) {
 
   const label = normalizedMode === 'test'
     ? 'Test'
-    : normalizedMode === 'playground'
-      ? 'Playground'
-      : normalizedMode === 'demo'
-        ? 'Demo'
-        : normalizedMode === 'assignment'
-          ? 'Assignment'
-          : normalizedMode === 'practice'
-            ? 'Practice'
-            : 'Group';
+    : normalizedMode === 'demo'
+      ? 'Demo'
+      : normalizedMode === 'assignment'
+        ? 'Assignment'
+        : normalizedMode === 'practice'
+          ? 'Practice'
+          : 'Group';
   const variant = normalizedMode === 'test'
     ? 'danger'
-    : normalizedMode === 'playground'
+    : normalizedMode === 'demo'
       ? 'info'
-      : normalizedMode === 'demo'
-        ? 'info'
-        : normalizedMode === 'assignment'
-          ? 'success'
-          : normalizedMode === 'practice'
-            ? 'primary'
-            : 'secondary';
+      : normalizedMode === 'assignment'
+        ? 'success'
+        : normalizedMode === 'practice'
+          ? 'primary'
+          : 'secondary';
 
   return <Badge bg={variant}>{label}</Badge>;
 }
@@ -1164,7 +1160,6 @@ export default function ManageActivitiesPage() {
                   onChange={handleCreateDraftFieldChange}
                 >
                   <option value="group">Group</option>
-                  <option value="playground">Playground</option>
                   <option value="demo">Demo</option>
                   <option value="test">Test</option>
                   <option value="assignment">Assignment</option>

@@ -823,7 +823,7 @@ async function getCourseProgress(req, res) {
     const activitiesRows = [];
     for (const row of allNonTestRows) {
       const aType = await inferActivityTypeFromActivity(row);
-      if (aType === 'group' || aType === 'playground') {
+      if (aType === 'group') {
         activitiesRows.push(row);
       }
     }

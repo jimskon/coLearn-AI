@@ -69,7 +69,7 @@ export function readActivitySettings(sourceText) {
   const headers = findHeaders(String(sourceText || '').split('\n'));
   const valueOf = (tag) => headers.find((header) => header.tag === tag)?.value || '';
   const settings = Object.fromEntries(Object.entries(TAG_OF).map(([key, tag]) => [key, valueOf(tag)]));
-  settings.mode = settings.mode.toLowerCase() || (headers.some((header) => header.tag === 'test') ? 'test' : 'group');
+  settings.mode = activityGrammar.canonicalMode(settings.mode) || settings.mode.toLowerCase() || (headers.some((header) => header.tag === 'test') ? 'test' : 'group');
   return settings;
 }
 

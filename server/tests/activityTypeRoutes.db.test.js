@@ -427,7 +427,7 @@ test('course activities returns canonical activity_type values inferred from sou
   assert.equal(response.status, 200);
   const byTitle = new Map(response.body.map((row) => [row.title, row]));
   assert.equal(byTitle.get('Demo Activity')?.activity_type, 'demo');
-  assert.equal(byTitle.get('Playground Activity')?.activity_type, 'playground');
+  assert.equal(byTitle.get('Playground Activity')?.activity_type, 'demo');
   assert.equal(byTitle.get('Test Activity')?.activity_type, 'test');
   assert.equal(byTitle.get('Group Activity')?.activity_type, 'group');
   assert.equal(byTitle.get('Assignment Activity')?.activity_type, 'assignment');
@@ -491,7 +491,7 @@ test('students see demos without groups, but no group work or assignment before 
   const byTitle = new Map(response.body.map((row) => [row.title, row]));
   assert.equal(byTitle.get('Student Demo Visible')?.activity_type, 'demo');
   assert.equal(byTitle.get('Student Demo Visible')?.has_groups, false);
-  assert.equal(byTitle.get('Student Playground Visible')?.activity_type, 'playground');
+  assert.equal(byTitle.get('Student Playground Visible')?.activity_type, 'demo');
   assert.equal(byTitle.has('Student Group Hidden Without Groups'), false);
   assert.equal(byTitle.has('Student Assignment Hidden Until Set Up'), false);
 
@@ -622,7 +622,7 @@ test('demo-instance rejects non-demo activities and unenrolled students', async 
   );
 
   assert.equal(nonDemo.status, 400);
-  assert.deepEqual(nonDemo.body, { error: 'This activity is not a demo or playground.' });
+  assert.deepEqual(nonDemo.body, { error: 'This activity is not a demo.' });
 
   const demoDocId = 'studentDemo123456789012345678';
   const demoActivityId = await createActivity({

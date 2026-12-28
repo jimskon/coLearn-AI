@@ -95,3 +95,10 @@ test('an old \\retries line in a group stays when the group is edited', () => {
   const group = { sourceMeta: { groupLine: 1, endGroupLine: 5, retriesLine: 2 } };
   assert.equal(serializeQuestionGroupComponent(old, group, { title: 'B' }), old.replace('{A}', '{B}'));
 });
+
+test('a playground, the older name for a demo, reads as a demo and is not rewritten by other changes', () => {
+  const source = '\\title{Try it}\n\\mode{playground}\nx';
+  assert.equal(readActivitySettings(source).mode, 'demo');
+  assert.equal(writeActivitySettings(source, readActivitySettings(source)), source);
+  assert.equal(writeActivitySettings(source, { mode: 'group' }), '\\title{Try it}\n\\mode{group}\nx');
+});

@@ -23,7 +23,6 @@ export const KIND_LABELS = {
   assignment: 'Assignment',
   practice: 'Practice test',
   test: 'Test',
-  playground: 'Playground',
   demo: 'Demo',
 };
 
@@ -33,14 +32,13 @@ export function kindOf(activity) {
 }
 
 const isTestKind = (kind) => kind === 'test' || kind === 'practice';
-const isOpenKind = (kind) => kind === 'playground' || kind === 'demo';
 
 /** The tabs of a class that list its work, each with its own kinds. */
 export const WORK_TABS = [
   { id: 'activities', label: 'Activities', one: 'activity', kinds: ['group'] },
   { id: 'assignments', label: 'Assignments', one: 'assignment', kinds: ['assignment'] },
   { id: 'tests', label: 'Tests', one: 'test', kinds: ['test', 'practice'] },
-  { id: 'demos', label: 'Demos', one: 'demo', kinds: ['demo', 'playground'] },
+  { id: 'demos', label: 'Demos', one: 'demo', kinds: ['demo'] },
 ];
 
 export const workTab = (id) => WORK_TABS.find((t) => t.id === id) || WORK_TABS[0];
@@ -83,7 +81,7 @@ function timeTags(kind, times, now) {
 export function studentCard(activity, { demoClass = false, now = new Date() } = {}) {
   const kind = kindOf(activity);
   const run = activity.run;
-  const open = isOpenKind(kind);
+  const open = kind === 'demo';
   const joinDemo = demoClass && !isTestKind(kind) && !open && !activity.instance_id;
   const finished = activity.student_status === 'complete' || activity.student_status === 'ended' || !!run?.submitted;
   const done = !open && finished;
@@ -96,7 +94,7 @@ export function studentCard(activity, { demoClass = false, now = new Date() } = 
   }
   if (kind === 'test' && run?.minutes && !done) facts.push(`${run.minutes} minutes`);
   if (kind === 'practice' && !done) facts.push('Feedback right away; does not count');
-  if (kind === 'playground') facts.push('Not graded');
+  if (open) facts.push('Not graded');
 
   let outcome = '';
   if (done) {
@@ -136,13 +134,13 @@ export function studentCard(activity, { demoClass = false, now = new Date() } = 
 export function staffCard(activity, courseId, { now = new Date() } = {}) {
   const kind = kindOf(activity);
   const c = activity.counts;
-  const open = isOpenKind(kind);
+  const open = kind === 'demo';
   const ready = !!c;
   const groupsPage = `/view-groups/${courseId}/${activity.activity_id}`;
 
   const facts = [];
   if (open) {
-    if (kind === 'playground') facts.push('Not graded');
+    if (open) facts.push('Not graded');
     if (c) facts.push(`opened by ${c.runs}`);
   } else if (!c) {
     facts.push('Not set up yet');

@@ -1,30 +1,10 @@
+const { canonicalMode } = require('../../shared/activityGrammar.cjs');
 const { fetchGoogleDocLinesByUrl, loadActivitySourceLines } = require('./activityContent');
 
 function normalizeActivityType(rawMode) {
-  const mode = String(rawMode || '').trim().toLowerCase();
-
-  if (mode === 'test') return 'test';
-  if (mode === 'demo') return 'demo';
-  if (mode === 'playground') return 'playground';
-  if (mode === 'assignment') return 'assignment';
+  const mode = canonicalMode(rawMode);
   // Practice runs per student like an assignment; only the runner tells them apart.
-  if (mode === 'practice') return 'assignment';
-  if (mode === 'group' || mode === 'normal') return 'group';
-
-  return null;
-}
-
-function normalizeAuthoredMode(rawMode) {
-  const mode = String(rawMode || '').trim().toLowerCase();
-
-  if (mode === 'test') return 'test';
-  if (mode === 'demo') return 'demo';
-  if (mode === 'playground') return 'playground';
-  if (mode === 'assignment') return 'assignment';
-  if (mode === 'practice') return 'practice';
-  if (mode === 'group' || mode === 'normal') return 'group';
-
-  return null;
+  return mode === 'practice' ? 'assignment' : mode;
 }
 
 function inferActivityTypeFromLines(lines, { fallbackIsTest = false } = {}) {
@@ -64,7 +44,7 @@ function inferAuthoredModeFromLines(lines, { fallbackIsTest = false } = {}) {
 
     const modeMatch = trimmed.match(/^\\mode\{([\s\S]*?)\}$/i);
     if (modeMatch) {
-      const normalized = normalizeAuthoredMode(modeMatch[1]);
+      const normalized = canonicalMode(modeMatch[1]);
       if (normalized) return normalized;
     }
   }
@@ -141,13 +121,12 @@ async function inferTypesForList(activity, { load = loadActivitySourceLines, now
 
 /**
  * Whether a class's students see an activity: once it is set up for the class.
- * Demos and playgrounds need no setting up, and in a demo class students form
- * the groups themselves, which leaves only its tests to be set up.
+ * Demos need no setting up, and in a demo class students form the groups
+ * themselves, which leaves only its tests to be set up.
  */
 function openToStudents({ activityType, setUp, hidden, demoClass }) {
   if (hidden) return false;
-  return setUp || activityType === 'demo' || activityType === 'playground'
-    || (demoClass && activityType !== 'test');
+  return setUp || activityType === 'demo' || (demoClass && activityType !== 'test');
 }
 
 module.exports = {

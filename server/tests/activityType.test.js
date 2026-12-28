@@ -14,7 +14,7 @@ test('normalizeActivityType maps supported authored modes to canonical types', (
   assert.equal(normalizeActivityType('normal'), 'group');
   assert.equal(normalizeActivityType('test'), 'test');
   assert.equal(normalizeActivityType('demo'), 'demo');
-  assert.equal(normalizeActivityType('playground'), 'playground');
+  assert.equal(normalizeActivityType('playground'), 'demo', 'an older name for a demo');
   assert.equal(normalizeActivityType('assignment'), 'assignment');
   assert.equal(normalizeActivityType('weird-mode'), null);
 });
@@ -37,7 +37,7 @@ test('inferActivityTypeFromLines supports legacy and modern test syntax', () => 
   );
 });
 
-test('inferActivityTypeFromLines supports explicit group, demo, and playground modes', () => {
+test('inferActivityTypeFromLines supports explicit group and demo modes, and the older playground', () => {
   assert.equal(
     inferActivityTypeFromLines(['\\mode{group}', '\\questiongroup{One}']),
     'group'
@@ -48,7 +48,7 @@ test('inferActivityTypeFromLines supports explicit group, demo, and playground m
   );
   assert.equal(
     inferActivityTypeFromLines(['\\mode{playground}', '\\questiongroup{One}']),
-    'playground'
+    'demo'
   );
   assert.equal(
     inferActivityTypeFromLines(['\\mode{assignment}', '\\questiongroup{One}']),
@@ -56,10 +56,10 @@ test('inferActivityTypeFromLines supports explicit group, demo, and playground m
   );
 });
 
-test('inferAuthoredModeFromLines preserves demo and playground as authored modes', () => {
+test('inferAuthoredModeFromLines reads demo and the older playground as demo', () => {
   assert.equal(
     inferAuthoredModeFromLines(['\\mode{playground}', '\\questiongroup{One}']),
-    'playground'
+    'demo'
   );
   assert.equal(
     inferAuthoredModeFromLines(['\\mode{demo}', '\\questiongroup{One}']),
@@ -107,7 +107,7 @@ test('a class list keeps the last known type while Google refuses, and does not 
   await list();
   refuse = true;
   clock += 6 * 60 * 1000;
-  assert.equal((await list()).activityType, 'playground');
+  assert.equal((await list()).activityType, 'demo');
   await list();
   assert.equal(reads, 2);
   assert.equal((await list({ sheet_url: 'https://docs.example.test/new', is_test: 1 })).activityType, 'test');
@@ -132,8 +132,6 @@ test('students see an activity once it is set up', () => {
     assert.equal(open(type, { setUp: true, hidden: true }), false, type);
     assert.equal(open(type, { demoClass: true }), type !== 'test', type);
   }
-  for (const type of ['demo', 'playground']) {
-    assert.equal(open(type), true, type);
-    assert.equal(open(type, { hidden: true }), false, type);
-  }
+  assert.equal(open('demo'), true);
+  assert.equal(open('demo', { hidden: true }), false);
 });

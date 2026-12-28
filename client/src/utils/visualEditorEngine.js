@@ -361,7 +361,7 @@ export function parseRawPreamble(sourceLines) {
   return {
     title: get('title'),
     name: get('name'),
-    mode: hasMode('test') ? 'test' : hasMode('demo') ? 'demo'
+    mode: hasMode('test') ? 'test' : hasMode('demo') || hasMode('playground') ? 'demo'
         : hasMode('assignment') ? 'assignment'
         : hasMode('practice') ? 'practice' : 'group',
     retries: get('retries'),

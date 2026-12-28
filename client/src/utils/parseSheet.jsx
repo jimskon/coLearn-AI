@@ -875,18 +875,7 @@ export function parseSheetToBlocks(lines, options = {}) {
     pushIssue(nameIssue.level, sourceLine(nameIssue.line - 1), nameIssue.message, lines[nameIssue.line - 1] || null);
     issues[issues.length - 1].code = nameIssue.code; // e.g. 'unnamed': the editor offers to name it
   }
-  const normalizeMode = (rawMode) => {
-    const mode = String(rawMode || '').trim().toLowerCase();
-
-    if (mode === 'test') return 'test';
-    if (mode === 'demo') return 'demo';
-    if (mode === 'playground') return 'playground';
-    if (mode === 'assignment') return 'assignment';
-    if (mode === 'practice') return 'practice';
-    if (mode === 'group' || mode === 'normal') return 'group';
-
-    return 'group';
-  };
+  const normalizeMode = (rawMode) => activityGrammar.canonicalMode(rawMode) || 'group';
   let isTest = false;
   const legacyTestNumbering = options.legacyTestNumbering === true;
   // default true unless explicitly set to false

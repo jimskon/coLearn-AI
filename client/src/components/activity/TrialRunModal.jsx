@@ -2,7 +2,7 @@
 // run any code the way a student's Run button would, and send the answer to
 // the check students get in this activity's mode. Nothing is saved.
 //
-//   group / demo / playground  -> group coaching (/api/coaching/preview)
+//   group / demo               -> group coaching (/api/coaching/preview)
 //   test / practice / assignment -> scored grading (/grade-test-question)
 import React, { useMemo, useRef, useState } from 'react';
 import { Modal, Button, ButtonGroup, Table, Badge, Alert, ProgressBar } from 'react-bootstrap';

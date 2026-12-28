@@ -95,8 +95,8 @@ async function upcomingRuns(courseId) {
 
 /**
  * The test student's own run of an activity, made when first opened. It is open
- * whenever it would be for a student: set up and not hidden, or a demo or
- * playground. Returns { instanceId } or { status, error }.
+ * whenever it would be for a student: set up and not hidden, or a demo.
+ * Returns { instanceId } or { status, error }.
  */
 async function openTestRun(student, activityId) {
   const courseId = student.testCourseId;

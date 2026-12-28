@@ -178,7 +178,7 @@ A **group activity** run is ended when every student member has been away for **
 
 - **Students** see *Ended – incomplete*. They can open the run, review their answers, the AI feedback, and the history, and run or edit code in their Local Sandbox (not saved). They can't change answers, submit, or use the AI assistant; the server rejects these with `409 ACTIVITY_ENDED`.
 - **Instructors** see *Ended – incomplete* on View Groups (and "ended" on the course progress grid). **Reopen** lets the group continue where they stopped.
-- **Not included:** tests, assignments, demos, playgrounds, demo classes, sandbox runs, and runs whose students left more than a day before this feature was deployed.
+- **Not included:** tests, assignments, demos, demo classes, sandbox runs, and runs whose students left more than a day before this feature was deployed.
 - **Research statistics:** each run is *completed*, *ended incomplete*, or *in progress* (Overview → Runs by status; `run_status` in every export). Activity after a run ended is not counted.
 
 The check runs every minute (`server/research/autoEnd.js`). Events: `activity_ended_incomplete`, `activity_reopened` in `audit_log`.
@@ -305,7 +305,7 @@ Raising a limit costs nothing on ordinary calls: the model uses only what it nee
 
 For each question, the AI writes a correct answer (using `\sampleresponses`, `\feedbackprompt`, and the rubric when present). If the question has code, the code is run the way a student's **Run** button runs it: in the browser for `\python` and `\pythonturtle`, or on the remote runner for `\pythonremote` and `\cpp`, with any input the program reads. Edits the answer makes to `\file` blocks carry over to later questions. The answer and output then go to the grader for the activity's mode:
 
-- **Group** (and demo, playground): the coaching students get. It passes if the AI finds nothing missing or wrong.
+- **Group** (and demo): the coaching students get. It passes if the AI finds nothing missing or wrong.
 - **Test, practice, assignment**: the scored grading used on submit. It passes with full marks. Questions without `\score` are not graded and are skipped.
 
 **Near miss, then fixed** (the second choice in the Trial Run window) writes two answers per question: a near miss with one realistic mistake, then the correct answer. Both are run and graded. A question passes when:

@@ -7,7 +7,7 @@ export default function useRunModePolicy({
   user,
   activeStudentId,
   activity,
-  isPlaygroundMode = false,
+  isDemoMode = false,
   isTestMode = false,
   isAssignmentMode = false,
 }) {
@@ -16,8 +16,8 @@ export default function useRunModePolicy({
     user,
     activeStudentId,
     activity,
-    isPlaygroundMode,
+    isDemoMode,
     isTestMode,
     isAssignmentMode,
-  }), [mode, user, activeStudentId, activity?.section_timer_paused, activity?.ended_at, isPlaygroundMode, isTestMode, isAssignmentMode]);
+  }), [mode, user, activeStudentId, activity?.section_timer_paused, activity?.ended_at, isDemoMode, isTestMode, isAssignmentMode]);
 }

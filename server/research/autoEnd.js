@@ -8,7 +8,7 @@
 // chosen number of minutes; it is not ended again before those minutes pass.
 //
 // Only group activities (\mode{group}, the default): not tests, assignments,
-// demos, playgrounds, demo classes, or sandbox runs. A run must have at least one
+// demos, demo classes, or sandbox runs. A run must have at least one
 // group submit, so opening an activity early and closing it never ends it.
 
 const db = require('../db');

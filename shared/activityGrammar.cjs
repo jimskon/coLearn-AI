@@ -119,7 +119,7 @@
   // the AI's instructions cannot drift apart on what is allowed.
   // ---------------------------------------------------------------------------
   const ENUMS = {
-    mode: ['group', 'test', 'assignment', 'practice', 'demo', 'playground'],
+    mode: ['group', 'test', 'assignment', 'practice', 'demo'],
     scoreType: ['response', 'code', 'output'],
     responsemode: ['questions'],
     // Optional research category for a question. Absent = 'unknown'.
@@ -296,6 +296,16 @@
     return allTags().has(name);
   }
 
+  // Older spellings of a mode. Activities written with them keep working.
+  const MODE_ALIASES = { normal: 'group', playground: 'demo' };
+
+  /** The mode an authored \mode{...} value stands for, or null when there is none like it. */
+  function canonicalMode(rawMode) {
+    const mode = String(rawMode || '').trim().toLowerCase();
+    const known = Object.hasOwn(MODE_ALIASES, mode) ? MODE_ALIASES[mode] : mode;
+    return ENUMS.mode.includes(known) ? known : null;
+  }
+
   return {
     VERSION,
 
@@ -306,6 +316,7 @@
     MANAGED_QUESTION_TAGS,
     INLINE_TAGS,
     ENUMS,
+    canonicalMode,
     COMMA_LIST_VALUES,
 
     // Code blocks

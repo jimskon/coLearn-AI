@@ -9,7 +9,7 @@ Assignment mode is a new mode for student programming lab assignments.
 Assignment mode is for work that sits between an activity and a test:
 
 - more open-ended than a test
-- more structured than a playground
+- more structured than a demo
 - more project-oriented than a typical activity
 
 It is a good fit for programming labs where students:
@@ -27,7 +27,7 @@ It is a good fit for programming labs where students:
 | Mode | Primary use | Student flow | Feedback while working | Typical grading |
 |---|---|---|---|---|
 | Activity | Guided class work | Mostly structured, often collaborative | Yes, often immediate | Low to moderate |
-| Playground | Instructor-led exploration | Open, experimental, demo-friendly | Yes | Usually none or light |
+| Demo | Instructor-led exploration | Open, experimental, one student at a time | No | None |
 | Test | Closed assessment | One main submission path | No feedback until submit | Auto-graded, instructor-reviewed |
 | Assignment | Independent lab/project | Flexible, step-based, revisitable | Optional, at checkpoints | Mixed: step rubrics + final rubric |
 
@@ -136,7 +136,7 @@ Assignment mode should:
 A clean way to think about the four modes is:
 
 - Activity = guided class learning
-- Playground = instructor-led experimentation
+- Demo = instructor-led experimentation
 - Test = closed assessment
 - Assignment = student-driven project work
 
@@ -152,4 +152,4 @@ It should give students:
 - optional checkpoint grading
 - a final graded submission
 
-That makes it more flexible than a test, more structured than a playground, and better suited to programming labs than a standard activity.
+That makes it more flexible than a test, more structured than a demo, and better suited to programming labs than a standard activity.

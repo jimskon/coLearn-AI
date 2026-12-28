@@ -280,7 +280,7 @@ export default function RunActivityPage({
 
   const [activity, setActivity] = useState(null);
   const activityMode = activity?.meta?.mode || activity?.mode || 'group';
-  const isPlaygroundMode = activityMode === 'demo' || activityMode === 'playground';
+  const isDemoMode = activityMode === 'demo';
   // Practice runs like a test: submit the whole thing for a grade with
   // feedback, then "Clear and Retry" to take it again.
   const isPracticeMode = activityMode === 'practice';
@@ -551,7 +551,7 @@ export default function RunActivityPage({
     user,
     activeStudentId,
     activity,
-    isPlaygroundMode,
+    isDemoMode,
     isTestMode,
     isAssignmentMode,
   });
@@ -983,7 +983,7 @@ export default function RunActivityPage({
   });
 
   // Group activities only: tests, labs and practice are graded elsewhere.
-  const isCoached = groups.length > 0 && !isTestMode && !isAssignmentMode && !isPlaygroundMode && !isSandbox;
+  const isCoached = groups.length > 0 && !isTestMode && !isAssignmentMode && !isDemoMode && !isSandbox;
   const hasCurrentQuestions = isCoached && groupQuestions(groups[currentGroupIndex]).length > 0;
   const isRunning = !activityEnded && String(activity?.progress_status || '').toLowerCase() !== 'completed';
   const sandboxCoachingRef = useRef({}); // what a sandbox check needs to know of the last one
@@ -1844,12 +1844,12 @@ export default function RunActivityPage({
     let groupNum;
     let submitGroupIndex = null;
     if (isSubmitting) return;
-    // ✅ PLAYGROUND MODE: skip ALL evaluation logic
+    // ✅ DEMO MODE: skip ALL evaluation logic
     if (isSubmitting) return;
     setSubmitAlert(null);
     setIsSubmitting(true);
 
-    if (isPlaygroundMode) {
+    if (isDemoMode) {
       try {
         const container = document.querySelector('[data-current-group="true"]');
         if (!container) return;
@@ -1889,7 +1889,7 @@ export default function RunActivityPage({
             : prev
         );
       } catch (e) {
-        console.error('Playground submit failed:', e);
+        console.error('Demo submit failed:', e);
       } finally {
         setIsSubmitting(false);
       }
@@ -2821,7 +2821,7 @@ export default function RunActivityPage({
             handleSaveQuestionScores={handleSaveQuestionScores}
             handleSubmit={handleSubmit}
             isSubmitting={isSubmitting}
-            isPlaygroundMode={isPlaygroundMode}
+            isDemoMode={isDemoMode}
             coachingStates={coaching.states}
             handleRegradeTest={handleRegradeTest}
             handleMarkTestReviewed={handleMarkTestReviewed}

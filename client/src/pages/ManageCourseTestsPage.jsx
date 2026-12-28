@@ -129,7 +129,7 @@ export default function ManageCourseTestsPage({ embedded = false }) {
   return (
     <Container className="mt-4">
       <div className="d-flex justify-content-between align-items-center">
-        <h3 className="mb-0">Test Results</h3>
+        <h3 className="mb-0">Quiz/Test Results</h3>
         {tests.length > 0 && (
           <Dropdown align="end">
             <Dropdown.Toggle size="sm" variant="outline-primary" id="export-test-csv">

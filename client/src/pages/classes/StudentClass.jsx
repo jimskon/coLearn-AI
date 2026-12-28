@@ -40,7 +40,7 @@ function DoneList({ items, onOpen }) {
 
 function Grades({ items, onOpen }) {
   const graded = items.filter(({ card }) => card.kind === 'test' || card.kind === 'assignment');
-  if (!graded.length) return <p className="cp-empty">Tests and assignments will be listed here.</p>;
+  if (!graded.length) return <p className="cp-empty">Quizzes, tests and assignments will be listed here.</p>;
   return (
     <div className="cp-list" style={{ overflowX: 'auto' }}>
       <table className="cp-table">
@@ -83,7 +83,7 @@ export default function StudentClass({ course, activities, tab, onOpen, busyId }
     );
   }
 
-  const { label, kinds } = workTab(tab);
+  const { label, many, kinds } = workTab(tab);
   const items = all.filter(({ card }) => kinds.includes(card.kind));
   const todo = items.filter(({ card }) => !card.done);
   const done = items.filter(({ card }) => card.done);
@@ -101,7 +101,7 @@ export default function StudentClass({ course, activities, tab, onOpen, busyId }
       />
       <main className="cp-main">
         <h1 className="cp-title">{label}</h1>
-        {items.length === 0 && <p className="cp-empty">There are no {label.toLowerCase()} for you yet. They appear here when your instructor opens them.</p>}
+        {items.length === 0 && <p className="cp-empty">There are no {many} for you yet. They appear here when your instructor opens them.</p>}
         {show !== 'done' && todo.length === 0 && items.length > 0 && <p className="cp-empty">Nothing to do right now.</p>}
         {show !== 'done' && <CardList items={todo} onOpen={onOpen} busyId={busyId} />}
         {show !== 'todo' && done.length > 0 && (

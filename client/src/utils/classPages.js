@@ -35,10 +35,10 @@ const isTestKind = (kind) => kind === 'test' || kind === 'practice';
 
 /** The tabs of a class that list its work, each with its own kinds. */
 export const WORK_TABS = [
-  { id: 'activities', label: 'Activities', one: 'activity', kinds: ['group'] },
-  { id: 'assignments', label: 'Assignments', one: 'assignment', kinds: ['assignment'] },
-  { id: 'tests', label: 'Tests', one: 'test', kinds: ['test', 'practice'] },
-  { id: 'demos', label: 'Demos', one: 'demo', kinds: ['demo'] },
+  { id: 'activities', label: 'Activities', one: 'activity', many: 'activities', kinds: ['group'] },
+  { id: 'assignments', label: 'Assignments', one: 'assignment', many: 'assignments', kinds: ['assignment'] },
+  { id: 'tests', label: 'Quiz/Test', one: 'quiz/test', many: 'quizzes or tests', kinds: ['test', 'practice'] },
+  { id: 'demos', label: 'Demos', one: 'demo', many: 'demos', kinds: ['demo'] },
 ];
 
 export const workTab = (id) => WORK_TABS.find((t) => t.id === id) || WORK_TABS[0];

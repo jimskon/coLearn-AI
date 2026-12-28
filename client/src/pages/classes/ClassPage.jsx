@@ -25,7 +25,7 @@ const STAFF_TABS = [
 ];
 const RESULTS = [
   { id: 'groups', label: 'Group activities', Page: ManageCourseProgressPage },
-  { id: 'tests', label: 'Tests', Page: ManageCourseTestsPage },
+  { id: 'tests', label: 'Quiz/Test', Page: ManageCourseTestsPage },
   { id: 'assignments', label: 'Assignments', Page: ManageCourseHWPage },
 ];
 

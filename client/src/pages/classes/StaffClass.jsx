@@ -16,7 +16,7 @@ const FILTERS = {
 /** One tab of a class's work as the instructor sees it. */
 export default function StaffClass({ course, activities, tab, canAuthor, onOpen, onHide, onCopyLink, busyId }) {
   const [show, setShow] = useState('all');
-  const { label, one, kinds: tabKinds } = workTab(tab);
+  const { label, one, many, kinds: tabKinds } = workTab(tab);
   const items = activities
     .map((activity) => ({ activity, card: staffCard(activity, course.id) }))
     .filter(({ card }) => tabKinds.includes(card.kind));
@@ -53,7 +53,7 @@ export default function StaffClass({ course, activities, tab, canAuthor, onOpen,
         </div>
         {items.length === 0 && (
           <p className="cp-empty">
-            {course.class_name ? `There are no ${label.toLowerCase()} in ${course.class_name} yet.` : 'This class has no library of activities.'}
+            {course.class_name ? `There are no ${many} in ${course.class_name} yet.` : 'This class has no library of activities.'}
           </p>
         )}
         {items.length > 0 && shown.length === 0 && <p className="cp-empty">Nothing to show here now.</p>}

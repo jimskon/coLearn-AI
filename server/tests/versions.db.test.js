@@ -178,6 +178,17 @@ test('a group stays on the version it started with; one that has not started get
   assert.equal((await liveForActivity(db, ids.course, ids.past)).groups.length, 2);
 });
 
+test('research reads a database from before versions, as an upgrade does before it migrates', async () => {
+  const before = { query: (sql, params) => db.query(sql.replaceAll('activity_version_id', 'not_there_yet'), params) };
+  await assert.rejects(before.query('SELECT activity_version_id FROM activity_instances'), { code: 'ER_BAD_FIELD_ERROR' });
+  const trace = await loadResearchTrace(before, { courseIds: [ids.course], activityId: ids.past });
+  assert.equal(trace.instances.length, 2);
+  for (const i of trace.instances) {
+    assert.equal(i.versionNumber, null);
+    assert.match(i.meta.sourceText, /New question/);
+  }
+});
+
 test('saving the same text adds nothing; a stale save changes nothing', async () => {
   assert.equal((await save(ids.past, markup('Past', 'New question'))).body.version, 2);
   const stale = await call('teacher', 'PUT', `activities/${ids.past}/source`, { text: markup('Past', 'Lost'), expected_revision: 0 });

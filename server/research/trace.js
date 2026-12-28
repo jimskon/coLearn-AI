@@ -50,6 +50,23 @@ async function loadMeta(activity) {
   return meta;
 }
 
+/**
+ * The version each run works on. None before migration 031: an upgrade
+ * fingerprints past work with this code before it migrates the database.
+ */
+async function versionsOfRuns(db, instanceIds) {
+  try {
+    const [rows] = await db.query(
+      'SELECT id, activity_version_id AS versionId FROM activity_instances WHERE id IN (?) AND activity_version_id IS NOT NULL',
+      [instanceIds]
+    );
+    return new Map(rows.map((r) => [r.id, r.versionId]));
+  } catch (err) {
+    if (err?.code !== 'ER_BAD_FIELD_ERROR') throw err;
+    return new Map();
+  }
+}
+
 /** Saved versions (activities/versions.js) by id. */
 async function loadVersions(db, ids) {
   const wanted = [...new Set(ids.filter(Boolean))];
@@ -94,8 +111,7 @@ async function loadResearchTrace(db, { courseIds, from = null, to = null, activi
     `SELECT ai.id, ai.course_id AS courseId, ai.activity_id AS activityId,
             ai.group_number AS groupNumber, ai.start_time AS startTime,
             ai.sandbox_owner_id AS sandboxOwnerId, COALESCE(a.is_test, 0) AS isTest,
-            ai.progress_status AS progressStatus, ai.ended_at AS endedAt,
-            ai.activity_version_id AS versionId
+            ai.progress_status AS progressStatus, ai.ended_at AS endedAt
        FROM activity_instances ai
        JOIN pogil_activities a ON a.id = ai.activity_id
       WHERE ai.course_id IN (?)${activityId ? ' AND ai.activity_id = ?' : ''}`,
@@ -212,7 +228,9 @@ async function loadResearchTrace(db, { courseIds, from = null, to = null, activi
   );
   // Each run is read against the version its group worked on. An activity's
   // own entry describes the newest text any of these runs used.
-  const versions = await loadVersions(db, instances.map((i) => i.versionId));
+  const versionIds = await versionsOfRuns(db, instanceIds);
+  for (const i of instances) i.versionId = versionIds.get(i.id) ?? null;
+  const versions = await loadVersions(db, [...versionIds.values()]);
   const activities = new Map();
   for (const a of activityRows) {
     const runs = instances.filter((i) => i.activityId === a.id);

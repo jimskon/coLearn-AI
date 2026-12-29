@@ -24,6 +24,7 @@ export default function useRunActivityData({
   loadResponses = true,
   canRefreshInstanceMetadata = true,
   setActivity,
+  setRefused,
   setActiveStudentId,
   setGroupMembers,
   setExistingAnswers,
@@ -111,6 +112,8 @@ export default function useRunActivityData({
           status: instanceRes.status,
           body: instanceData,
         });
+        // Hidden, or not open yet: say so instead of staying empty.
+        if (instanceRes.status === 403 && instanceData?.error) setRefused(instanceData);
         return;
       }
 
@@ -133,6 +136,7 @@ export default function useRunActivityData({
       // Merging keeps the parsed fields from the previous load in place, so the
       // edge happens once on genuine first load and never again.
       setActivity((prev) => ({ ...prev, ...instanceData }));
+      setRefused(null);
 
       let effective = instanceData;
 

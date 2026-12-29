@@ -3,6 +3,7 @@ const router = express.Router();
 const controller = require("./controller");
 const overview = require("./overview");
 const testStudent = require("./testStudent");
+const schedule = require("./schedule");
 const requireAuth = require("../middleware/requireAuth");
 const {
   requireRealStaff,
@@ -83,10 +84,14 @@ router.put("/:id", requireRealStaff, controller.updateCourse);
 // Delete a course
 router.delete("/:id", requireRealStaff, controller.deleteCourse);
 
-router.put(
-  "/:courseId/activities/:activityId/hidden",
-  manager,
-  controller.setCourseActivityHidden
-);
+// The class's schedule: units, order, visibility, dates and time limits
+router.put("/:courseId/activities/:activityId/hidden", manager, schedule.setHidden);
+router.get("/:courseId/activities/:activityId/settings", manager, schedule.getItem);
+router.put("/:courseId/activities/:activityId/settings", requireRealStaff, manager, schedule.updateItem);
+router.put("/:courseId/item-order", requireRealStaff, manager, schedule.orderItems);
+router.post("/:courseId/units", requireRealStaff, manager, schedule.addUnit);
+router.put("/:courseId/units", requireRealStaff, manager, schedule.orderUnits);
+router.put("/:courseId/units/:unitId", requireRealStaff, manager, schedule.renameUnit);
+router.delete("/:courseId/units/:unitId", requireRealStaff, manager, schedule.deleteUnit);
 
 module.exports = router;

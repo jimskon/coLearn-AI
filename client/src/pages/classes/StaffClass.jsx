@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { Dropdown } from 'react-bootstrap';
 import { EyeFill, EyeSlashFill, ThreeDots } from 'react-bootstrap-icons';
 import { classPath, staffCard, workTab, KIND_LABELS } from '../../utils/classPages';
-import ActivityCard, { Filters } from './ActivityCard';
+import ActivityCard, { Filters, inUnit, Side, unitFilters, UnitSections } from './ActivityCard';
 
 const FILTERS = {
   all: () => true,
@@ -14,12 +14,14 @@ const FILTERS = {
 };
 
 /** One tab of a class's work as the instructor sees it. */
-export default function StaffClass({ course, activities, tab, canAuthor, onOpen, onHide, onCopyLink, busyId }) {
+export default function StaffClass({ course, activities, units, tab, canAuthor, onOpen, onHide, onCopyLink, busyId }) {
   const [show, setShow] = useState('all');
+  const [unit, setUnit] = useState('all');
   const { label, one, many, kinds: tabKinds } = workTab(tab);
-  const items = activities
+  const all = activities
     .map((activity) => ({ activity, card: staffCard(activity, course.id) }))
     .filter(({ card }) => tabKinds.includes(card.kind));
+  const items = all.filter(inUnit(unit));
   const kinds = [...new Set(items.map(({ card }) => card.kind))];
   const pick = FILTERS[show] || (({ card }) => card.kind === show);
   const shown = items.filter(pick);
@@ -27,20 +29,23 @@ export default function StaffClass({ course, activities, tab, canAuthor, onOpen,
 
   return (
     <>
-      <Filters
-        value={show}
-        onPick={setShow}
-        filters={[
-          { id: 'all', label: 'Everything', count: items.length },
-          { id: 'ready', label: 'Set up', count: count('ready') },
-          { id: 'unset', label: 'Not set up', count: count('unset') },
-          { id: 'review', label: 'To review', count: count('review') },
-          { id: 'hidden', label: 'Hidden', count: count('hidden') },
-          ...(kinds.length > 1 ? kinds.map((k) => ({
-            id: k, label: KIND_LABELS[k], count: items.filter(({ card }) => card.kind === k).length,
-          })) : []),
-        ]}
-      />
+      <Side>
+        <Filters title="Units" value={unit} onPick={setUnit} filters={unitFilters(all, units)} />
+        <Filters
+          value={show}
+          onPick={setShow}
+          filters={[
+            { id: 'all', label: 'Everything', count: items.length },
+            { id: 'ready', label: 'Set up', count: count('ready') },
+            { id: 'unset', label: 'Not set up', count: count('unset') },
+            { id: 'review', label: 'To review', count: count('review') },
+            { id: 'hidden', label: 'Hidden', count: count('hidden') },
+            ...(kinds.length > 1 ? kinds.map((k) => ({
+              id: k, label: KIND_LABELS[k], count: items.filter(({ card }) => card.kind === k).length,
+            })) : []),
+          ]}
+        />
+      </Side>
       <main className="cp-main">
         <div className="cp-main-top">
           <h1 className="cp-title cp-grow">{label}</h1>
@@ -57,7 +62,7 @@ export default function StaffClass({ course, activities, tab, canAuthor, onOpen,
           </p>
         )}
         {items.length > 0 && shown.length === 0 && <p className="cp-empty">Nothing to show here now.</p>}
-        {shown.map(({ activity, card }) => (
+        <UnitSections items={shown} units={units}>{({ activity, card }) => (
           <ActivityCard
             key={activity.activity_id}
             title={activity.title}
@@ -82,11 +87,11 @@ export default function StaffClass({ course, activities, tab, canAuthor, onOpen,
               <button
                 type="button"
                 className="cp-btn cp-btn-icon"
-                disabled={!activity.has_groups || busyId === activity.activity_id}
+                disabled={busyId === activity.activity_id}
                 aria-label={activity.hidden ? `Show ${activity.title} to students` : `Hide ${activity.title} from students`}
-                title={!activity.has_groups
-                  ? 'You can hide it once it is set up'
-                  : activity.hidden ? 'Hidden from students. Click to show it.' : 'Students can see it. Click to hide it.'}
+                title={activity.hidden
+                  ? 'Hidden from students. Click to show it.'
+                  : `Students can see it${card.ready || card.open ? '' : ' once it is set up'}. Click to hide it.`}
                 onClick={() => onHide(activity)}
               >
                 {activity.hidden ? <EyeSlashFill size={18} /> : <EyeFill size={18} />}
@@ -99,12 +104,13 @@ export default function StaffClass({ course, activities, tab, canAuthor, onOpen,
                   <Dropdown.Item as={Link} to={`/preview/${activity.activity_id}?returnTo=${encodeURIComponent(classPath(course.id, tab))}`}>
                     Preview
                   </Dropdown.Item>
+                  <Dropdown.Item as={Link} to={`${classPath(course.id, 'schedule')}#item-${activity.activity_id}`}>Unit and dates</Dropdown.Item>
                   <Dropdown.Item as="button" type="button" onClick={() => onCopyLink(activity)}>Copy student link</Dropdown.Item>
                 </Dropdown.Menu>
               </Dropdown>
             </div>
           </ActivityCard>
-        ))}
+        )}</UnitSections>
       </main>
     </>
   );

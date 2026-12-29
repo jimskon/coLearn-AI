@@ -17,7 +17,7 @@ import {
 import { API_BASE_URL } from '../config';
 import { useUser } from '../context/UserContext';
 import { FaUserCheck, FaLaptop, FaRandom } from 'react-icons/fa';
-import { formatUtcToLocal, parseUtcDbDatetime } from '../utils/time';
+import { formatUtcToLocal, parseUtcDbDatetime, utcToLocalInputValue } from '../utils/time';
 import GroupActivityStrip, { StripKeyButton } from '../components/research/GroupActivityStrip';
 import ObservationButtons from '../components/research/ObservationButtons';
 import ActivitySummaryModal from '../components/research/ActivitySummaryModal';
@@ -283,16 +283,6 @@ export default function ViewGroupsPage() {
   const [savingGroups, setSavingGroups] = useState(false);
   const [selectedGroupInstance, setSelectedGroupInstance] = useState('');
 
-  // Convert UTC db string to datetime-local input value
-  const toLocalInput = (utcStr) => {
-    if (!utcStr) return '';
-    const d = new Date(utcStr);
-    if (isNaN(d.getTime())) return '';
-    const pad = (n) => String(n).padStart(2, '0');
-    return d.getFullYear() + '-' + pad(d.getMonth()+1) + '-' + pad(d.getDate()) +
-      'T' + pad(d.getHours()) + ':' + pad(d.getMinutes());
-  };
-
   const saveDueDate = async () => {
     if (!dueEdit || !dueEdit.dueAt) return;
     setSavingDue(true);
@@ -336,6 +326,13 @@ export default function ViewGroupsPage() {
         );
       });
       await Promise.all(promises);
+      // Also the class's date, for students added later.
+      await fetch(`${API_BASE_URL}/api/courses/${courseId}/activities/${activityId}/settings`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ due_at: dueUtc }),
+      });
       setBulkDue({ dueAt: '', reopen: false, saving: false });
       await fetchGroups({ quiet: true });
     } catch (err) {
@@ -1126,7 +1123,7 @@ export default function ViewGroupsPage() {
                                   title="Edit due date"
                                   onClick={() => setDueEdit({
                                     instanceId: group.instance_id,
-                                    dueAt: toLocalInput(group.assignment_due_at),
+                                    dueAt: utcToLocalInputValue(group.assignment_due_at),
                                     reopen: false,
                                     isSubmitted: !!group.submitted_at,
                                   })}
@@ -1359,7 +1356,7 @@ export default function ViewGroupsPage() {
                                 onClick={function() {
                                   setDueEdit({
                                     instanceId: group.instance_id,
-                                    dueAt: toLocalInput(group.assignment_due_at),
+                                    dueAt: utcToLocalInputValue(group.assignment_due_at),
                                     reopen: false,
                                     isSubmitted: !!group.submitted_at,
                                   });

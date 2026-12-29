@@ -13,6 +13,7 @@ const db = require('../db');
 const { courseAccess, isStaff, readId } = require('../middleware/access');
 const { inferActivityTypeFromActivity, openToStudents } = require('../utils/activityType');
 const { ensureSandboxOwnerSchema } = require('../utils/sandboxOwnerSchema');
+const { classItem, classItems, closedReason } = require('./schedule');
 
 const HEADER = 'X-View-As-Student';
 
@@ -82,7 +83,10 @@ async function studentView(req, res, next) {
   }
 }
 
-/** For activities the test student has not opened: the first real run, whose settings it would get. */
+/**
+ * For activities the test student has not opened: the first real run, whose
+ * settings it would get, with the class's dates (that student may have their own).
+ */
 async function upcomingRuns(courseId) {
   const [rows] = await db.query(
     `SELECT ai.* FROM activity_instances ai
@@ -90,7 +94,14 @@ async function upcomingRuns(courseId) {
               WHERE ai.course_id = ? AND ${REAL_RUN} GROUP BY ai.activity_id) first ON first.id = ai.id`,
     [courseId]
   );
-  return new Map(rows.map((row) => [row.activity_id, row]));
+  const items = await classItems(db, courseId);
+  return new Map(rows.map((row) => {
+    const item = items.get(row.activity_id);
+    const dates = row.test_start_at
+      ? { test_start_at: item.opens_at, test_duration_minutes: item.minutes }
+      : { assignment_due_at: item.due_at };
+    return [row.activity_id, { ...row, ...dates }];
+  }));
 }
 
 /**
@@ -111,19 +122,18 @@ async function openTestRun(student, activityId) {
   );
   if (!activity) return { status: 404, error: 'This activity is not in this class.' };
 
-  const [[{ hidden }]] = await db.query(
-    `SELECT MAX(COALESCE(ai.hidden, 0)) AS hidden FROM activity_instances ai
-      WHERE ai.course_id = ? AND ai.activity_id = ? AND ${REAL_RUN}`,
-    [courseId, activityId]
-  );
+  const item = await classItem(db, courseId, activityId);
   const model = (await upcomingRuns(courseId)).get(activityId);
+  const activityType = await inferActivityTypeFromActivity(activity);
   const open = openToStudents({
-    activityType: await inferActivityTypeFromActivity(activity),
+    activityType,
     setUp: !!model,
-    hidden: Number(hidden) === 1,
+    hidden: item.hidden,
     demoClass: Number(activity.demo_class) === 1,
   });
-  if (!open) return { status: 409, error: 'Students cannot open this activity yet.' };
+  if (!open || closedReason(item, { timed: activityType === 'test' })) {
+    return { status: 409, error: 'Students cannot open this activity yet.' };
+  }
 
   const conn = await db.getConnection();
   const lock = `testRun:${courseId}:${activityId}`;

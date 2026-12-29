@@ -20,6 +20,7 @@ const { recordActivity } = require('../research/activityRecorder');
 const { JSDOM } = require('jsdom');
 const { recordAuditEvent } = require('../utils/auditLogger');
 const { clearCoaching } = require('../coaching/service');
+const { classItem, closedReason, runClosedReason, storeItem } = require('../courses/schedule');
 const { ensureTestFocusSchema } = require('../utils/testFocusSchema');
 const { ensureAssignmentDueSchema } = require('../utils/assignmentDueSchema');
 const { ensureRandomizeOrderSchema } = require('../utils/randomizeOrderSchema');
@@ -842,6 +843,8 @@ async function deleteActivityInstance(req, res) {
 async function getParsedActivityDoc(req, res) {
   const { instanceId } = req.params;
   try {
+    const closed = req.user?.role === 'student' && await runClosedReason(db, instanceId);
+    if (closed) return res.status(403).json(closed);
     // A student opening the run settles which version the group works on.
     const load = req.user?.role === 'student' ? openRunSource : loadRunSource;
     const source = await load(db, instanceId);
@@ -932,6 +935,8 @@ async function ensureDemoInstance(req, res) {
       if (!enrollment) {
         return res.status(403).json({ error: 'Student is not enrolled in this course.' });
       }
+      const closed = closedReason(await classItem(conn, courseId, activityId));
+      if (closed) return res.status(403).json(closed);
     }
 
     const [[existing]] = await conn.query(
@@ -1161,9 +1166,8 @@ async function getActivityInstanceById(req, res) {
       return res.status(404).json({ error: 'Instance not found' });
     }
 
-    if (instance.hidden && req.user?.role === 'student') {
-      return res.status(403).json({ error: 'This activity is currently hidden.' });
-    }
+    const closed = req.user?.role === 'student' && await runClosedReason(db, id);
+    if (closed) return res.status(403).json(closed);
 
     // Strip the raw code from student responses; expose only a boolean.
     // Professors (instructor/admin) see the actual code so they can display it.
@@ -1714,7 +1718,10 @@ async function setupMultipleGroupInstances(req, res) {
       }
     }
 
-    let assignmentDueForDb = null;
+    // Not mentioned: due when the class's settings say.
+    let assignmentDueForDb = isAssignment && assignmentDueAt === undefined
+      ? (await classItem(conn, courseId, activityId)).due_at
+      : null;
     if (isAssignment && assignmentDueAt) {
       const due = new Date(assignmentDueAt);
       if (Number.isNaN(due.getTime())) {
@@ -1827,6 +1834,9 @@ async function setupMultipleGroupInstances(req, res) {
         }
       }
     }
+
+    if (isTest) await storeItem(conn, courseId, activityId, { opens_at: testStartForDb, minutes: effectiveDuration });
+    else if (isAssignment) await storeItem(conn, courseId, activityId, { due_at: assignmentDueForDb });
 
     await conn.commit();
     for (const [instanceId, studentId] of setupTurns) {

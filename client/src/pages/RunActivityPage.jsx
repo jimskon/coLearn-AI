@@ -10,7 +10,7 @@ import { useUser } from '../context/UserContext';
 import { API_BASE_URL } from '../config';
 import { isSurveyMultipleChoice } from '../utils/multipleChoice';
 import { renderBlocks, questionKey } from '../utils/parseSheet';
-import { parseUtcDbDatetime } from '../utils/time';
+import { formatUtcToLocal, parseUtcDbDatetime } from '../utils/time';
 import { normalizeRunActivityMode } from './run-activity/modes';
 import {
   shouldHideStudentTestSections,
@@ -279,6 +279,7 @@ export default function RunActivityPage({
   const infoBubbleSessionRef = useRef(createInfoBubbleSession());
 
   const [activity, setActivity] = useState(null);
+  const [refused, setRefused] = useState(null); // why the activity cannot be opened now
   const activityMode = activity?.meta?.mode || activity?.mode || 'group';
   const isDemoMode = activityMode === 'demo';
   // Practice runs like a test: submit the whole thing for a grade with
@@ -624,6 +625,7 @@ export default function RunActivityPage({
     loadResponses: loadPersistedResponses,
     canRefreshInstanceMetadata,
     setActivity,
+    setRefused,
     setActiveStudentId,
     setGroupMembers,
     setExistingAnswers,
@@ -2623,7 +2625,14 @@ export default function RunActivityPage({
       <ActivityLoadingOverlay
         show={isSubmitting}
       />
-      {isStudent && activity?.has_access_code && !codeVerified ? (
+      {refused && !activity ? (
+        <Container className="pt-3 mt-2">
+          <Alert variant="info">
+            {refused.opens_at ? `This activity opens on ${formatUtcToLocal(refused.opens_at)}.` : refused.error}
+            {' '}<Alert.Link href="/classes">Back to your classes</Alert.Link>
+          </Alert>
+        </Container>
+      ) : isStudent && activity?.has_access_code && !codeVerified ? (
         <Container className="pt-3 mt-2">
           <div className="d-flex justify-content-center align-items-center" style={{minHeight:'50vh'}}>
             <div className="card shadow" style={{maxWidth:420,width:'100%'}}>

@@ -47,6 +47,25 @@ export const workTab = (id) => WORK_TABS.find((t) => t.id === id) || WORK_TABS[0
 export const classPath = (courseId, tab) =>
   `/classes/${courseId}${!tab || tab === 'activities' ? '' : `/${tab}`}`;
 
+/**
+ * A class's activities by unit, in the order the server sent them: the units'
+ * order, then the ones without a unit. Units without any are left out, unless
+ * `empty` asks for them.
+ */
+export function byUnit(items, units = [], { empty = false, unitOf = (a) => a.unit_id } = {}) {
+  const known = new Set(units.map((u) => u.id));
+  const groups = units.map((unit) => ({ unit, items: items.filter((i) => unitOf(i) === unit.id) }));
+  const rest = items.filter((i) => !known.has(unitOf(i)));
+  return [...groups.filter((g) => empty || g.items.length), ...(rest.length ? [{ unit: null, items: rest }] : [])];
+}
+
+/** The list with one entry moved up (-1) or down (1). */
+export function moved(ids, id, by) {
+  const next = ids.filter((x) => x !== id);
+  next.splice(ids.indexOf(id) + by, 0, id);
+  return next;
+}
+
 export function formatWhen(value, now = new Date()) {
   const date = value ? parseUtcDbDatetime(value) : null;
   if (!date || Number.isNaN(date.getTime())) return '';
@@ -66,15 +85,11 @@ const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const capital = (text) => text[0].toUpperCase() + text.slice(1);
 const ROLE_NAMES = { qc: 'Quality Control' };
 
-function timeTags(kind, times, now) {
-  if (!times) return [];
-  if (kind === 'assignment' && times.due_at) {
-    return [{ text: `Due ${formatWhen(times.due_at, now)}`, tone: 'due' }];
-  }
-  if (kind === 'test' && times.opens_at && !isPast(times.opens_at, now)) {
-    return [{ text: `Opens ${formatWhen(times.opens_at, now)}`, tone: 'plain' }];
-  }
-  return [];
+function timeTags(kind, { opens_at: opensAt, due_at: dueAt }, now) {
+  const tags = [];
+  if (opensAt && !isPast(opensAt, now)) tags.push({ text: `Opens ${formatWhen(opensAt, now)}`, tone: 'plain' });
+  if (kind === 'assignment' && dueAt) tags.push({ text: `Due ${formatWhen(dueAt, now)}`, tone: 'due' });
+  return tags;
 }
 
 /** One activity as its student sees it. */
@@ -85,6 +100,8 @@ export function studentCard(activity, { demoClass = false, now = new Date() } = 
   const joinDemo = demoClass && !isTestKind(kind) && !open && !activity.instance_id;
   const finished = activity.student_status === 'complete' || activity.student_status === 'ended' || !!run?.submitted;
   const done = !open && finished;
+  // A test's page can be opened early: it waits there for the start.
+  const waiting = !done && kind !== 'test' && !!activity.opens_at && !isPast(activity.opens_at, now);
 
   const facts = [];
   if (kind === 'group' && run) {
@@ -114,13 +131,14 @@ export function studentCard(activity, { demoClass = false, now = new Date() } = 
   }
   // The test student gets its own run when it opens one (view as student).
   if (activity.can_try) action = { label: action?.label || 'Start', how: 'try' };
+  if (waiting) action = null;
   // Set up for the class, but without this student.
-  if (!action) facts.push('You have not been added to this yet. Ask your instructor.');
+  else if (!action) facts.push('You have not been added to this yet. Ask your instructor.');
 
   return {
     kind,
     done,
-    tags: done ? [] : timeTags(kind, run, now),
+    tags: done ? [] : timeTags(kind, { opens_at: activity.opens_at || run?.opens_at, due_at: run?.due_at }, now),
     facts,
     outcome,
     progress: kind === 'group' && !done && run?.total_groups > 0
@@ -150,8 +168,9 @@ export function staffCard(activity, courseId, { now = new Date() } = {}) {
     if (c.finished) facts.push(`${c.finished} finished`);
   } else {
     facts.push(`${c.submitted} of ${c.runs} submitted`);
-    if (kind === 'test' && c.minutes) facts.push(`${c.minutes} minutes`);
   }
+  if (kind === 'test' && activity.minutes) facts.push(plural(activity.minutes, 'minute'));
+  if (activity.own_dates) facts.push(`${activity.own_dates} with their own dates`);
 
   let main;
   if (open) main = { label: 'Open', how: 'demo' };
@@ -163,7 +182,7 @@ export function staffCard(activity, courseId, { now = new Date() } = {}) {
   else if (kind === 'group') main = { label: 'Run live', to: groupsPage };
   else main = { label: c.to_review ? `Review ${c.to_review}` : 'View work', to: groupsPage };
 
-  return { kind, ready, open, tags: timeTags(kind, c, now), facts, main, toReview: c?.to_review || 0 };
+  return { kind, ready, open, tags: timeTags(kind, activity, now), facts, main, toReview: c?.to_review || 0 };
 }
 
 const lastKey = (userId) => `lastClass:${userId}`;

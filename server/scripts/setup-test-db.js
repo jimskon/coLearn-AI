@@ -1,3 +1,5 @@
+const fs = require('fs');
+const path = require('path');
 const mysql = require('mysql2/promise');
 
 const {
@@ -188,7 +190,62 @@ async function main() {
         ADD COLUMN IF NOT EXISTS randomize_order TINYINT(1) NOT NULL DEFAULT 0,
         ADD COLUMN IF NOT EXISTS ended_at DATETIME NULL DEFAULT NULL,
         ADD COLUMN IF NOT EXISTS active_rotation_mode VARCHAR(16) NOT NULL DEFAULT 'submit',
-        ADD COLUMN IF NOT EXISTS sandbox_owner_id INT DEFAULT NULL;
+        ADD COLUMN IF NOT EXISTS sandbox_owner_id INT DEFAULT NULL,
+        ADD COLUMN IF NOT EXISTS total_groups INT NOT NULL DEFAULT 0,
+        ADD COLUMN IF NOT EXISTS completed_groups INT NOT NULL DEFAULT 0,
+        ADD COLUMN IF NOT EXISTS progress_status VARCHAR(32) NOT NULL DEFAULT 'not_started',
+        ADD COLUMN IF NOT EXISTS submitted_by_user_id INT NULL,
+        ADD COLUMN IF NOT EXISTS section_timer_key VARCHAR(64) NULL,
+        ADD COLUMN IF NOT EXISTS section_timer_duration_minutes INT NULL,
+        ADD COLUMN IF NOT EXISTS section_timer_started_at DATETIME NULL,
+        ADD COLUMN IF NOT EXISTS section_timer_paused TINYINT(1) NOT NULL DEFAULT 0,
+        ADD COLUMN IF NOT EXISTS section_timer_paused_at DATETIME NULL,
+        ADD COLUMN IF NOT EXISTS test_start_at DATETIME NULL,
+        ADD COLUMN IF NOT EXISTS test_duration_minutes INT NULL,
+        ADD COLUMN IF NOT EXISTS test_reopen_until DATETIME NULL,
+        ADD COLUMN IF NOT EXISTS submitted_at DATETIME NULL,
+        ADD COLUMN IF NOT EXISTS graded_at DATETIME NULL,
+        ADD COLUMN IF NOT EXISTS review_complete TINYINT(1) NOT NULL DEFAULT 0,
+        ADD COLUMN IF NOT EXISTS reviewed_at DATETIME NULL,
+        ADD COLUMN IF NOT EXISTS points_earned DECIMAL(10,2) NULL,
+        ADD COLUMN IF NOT EXISTS points_possible DECIMAL(10,2) NULL,
+        ADD COLUMN IF NOT EXISTS hidden TINYINT(1) NOT NULL DEFAULT 0,
+        ADD COLUMN IF NOT EXISTS locked_before_start TINYINT(1) NOT NULL DEFAULT 0,
+        ADD COLUMN IF NOT EXISTS locked_after_end TINYINT(1) NOT NULL DEFAULT 0,
+        ADD COLUMN IF NOT EXISTS test_access_code VARCHAR(6) DEFAULT NULL;
+
+      CREATE TABLE IF NOT EXISTS group_members (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        activity_instance_id INT NOT NULL,
+        student_id INT NOT NULL,
+        role VARCHAR(32) DEFAULT NULL,
+        connected TINYINT(1) NOT NULL DEFAULT 0,
+        last_heartbeat DATETIME NULL,
+        UNIQUE KEY uniq_group_member (activity_instance_id, student_id)
+      );
+
+      CREATE TABLE IF NOT EXISTS responses (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        activity_instance_id INT NOT NULL,
+        question_id VARCHAR(64) NOT NULL,
+        submit_id CHAR(36) NULL,
+        response_type VARCHAR(32) NOT NULL DEFAULT 'text',
+        response MEDIUMTEXT NULL,
+        answered_by_user_id INT NULL,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        KEY idx_resp_instance_qid (activity_instance_id, question_id, id)
+      );
+
+      CREATE TABLE IF NOT EXISTS response_drafts (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        activity_instance_id INT NOT NULL,
+        question_id VARCHAR(64) NOT NULL,
+        response_type VARCHAR(32) NOT NULL DEFAULT 'text',
+        response MEDIUMTEXT NULL,
+        answered_by_user_id INT NOT NULL,
+        updated_at TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        UNIQUE KEY uniq_draft (activity_instance_id, question_id)
+      );
 
       CREATE TABLE IF NOT EXISTS audit_log (
         id INT AUTO_INCREMENT PRIMARY KEY,
@@ -231,6 +288,11 @@ async function main() {
     // Saved activity versions, which every run is read through.
     const { up } = require('../../migrations/031_2026-12-28_add_activity_versions');
     await up(connection);
+
+    // View as student, and the class's schedule, which every list of a class's work reads.
+    for (const file of ['030_2026-12-26_add_test_students.sql', '032_2026-12-29_add_class_schedule.sql']) {
+      await connection.query(fs.readFileSync(path.join(__dirname, '../../migrations', file), 'utf8'));
+    }
 
     console.log(`Prepared test database ${DB_NAME}.`);
   } finally {

@@ -2,6 +2,7 @@
 const bcrypt = require("bcrypt");
 const db = require("../db");
 const { openTestRun } = require('./testStudent');
+const { runClosedReason } = require('./schedule');
 const { inferActivityTypeFromActivity, inferAuthoredModeFromActivity, inferTypesForList, openToStudents } = require('../utils/activityType');
 const { ensureDemoModeSchema } = require('../utils/demoModeSchema');
 const { ensureEndedAtSchema } = require('../utils/instanceEnded');
@@ -375,7 +376,7 @@ async function listCourseActivities(courseId, user) {
 
   COUNT(ai.id) AS group_count,
   MAX(ai.status = 'in_progress') AS is_ready,
-  MAX(COALESCE(ai.hidden, 0)) AS hidden
+  COALESCE(MAX(ci.hidden), MAX(ai.hidden), 0) AS hidden
 
   FROM pogil_activities a
   JOIN courses c ON a.class_id = c.class_id
@@ -384,6 +385,7 @@ async function listCourseActivities(courseId, user) {
   ON ai.activity_id = a.id
    AND ai.course_id = c.id
    AND COALESCE(ai.group_number, 1) <> 0
+  LEFT JOIN course_items ci ON ci.course_id = c.id AND ci.activity_id = a.id
   WHERE c.id = ?
   GROUP BY a.id, a.name, a.title, a.order_index, a.is_test
   ${studentHaving}
@@ -536,7 +538,6 @@ async function resolveStudentActivityLaunch(req, res) {
           AND ai.activity_id = ?
           AND gm.student_id = ?
           AND COALESCE(ai.group_number, 1) <> 0
-          AND COALESCE(ai.hidden, 0) = 0
         ORDER BY ai.id DESC
         LIMIT 1`,
       [courseId, activityId, user.id],
@@ -546,6 +547,8 @@ async function resolveStudentActivityLaunch(req, res) {
         error: 'This activity is not ready for you yet. Your instructor may still need to activate it or assign you to a group.',
       });
     }
+    const closed = await runClosedReason(db, instance.instance_id);
+    if (closed) return res.status(409).json(closed);
 
     return res.json({
       destination: `/run/${Number(instance.instance_id)}`,
@@ -1110,32 +1113,6 @@ async function getCourseTestResults(req, res) {
   }
 }
 
-// PUT /api/courses/:courseId/activities/:activityId/hidden
-// Body: { hidden: true/false }
-async function setCourseActivityHidden(req, res) {
-  const { courseId, activityId } = req.params;
-  const hidden = req.body?.hidden ? 1 : 0;
-
-  const role = req.user?.role;
-  if (!['instructor', 'root', 'creator'].includes(role)) {
-    return res.status(403).json({ error: 'Forbidden' });
-  }
-
-  try {
-    const [result] = await db.query(
-      `UPDATE activity_instances
-       SET hidden = ?
-       WHERE course_id = ? AND activity_id = ?`,
-      [hidden, courseId, activityId]
-    );
-
-    return res.json({ ok: true, hidden: !!hidden, affected: result.affectedRows || 0 });
-  } catch (err) {
-    console.error('❌ setCourseActivityHidden:', err);
-    return res.status(500).json({ error: 'Failed to update hidden flag' });
-  }
-}
-
 // /courses/controller.js
 async function getGroupsConfigForActivity(req, res) {
   const { courseId, sourceActivityId } = req.params;
@@ -1322,6 +1299,5 @@ module.exports = {
   getCourseProgress,
   getCourseTestResults,
   getCourseHWResults,
-  setCourseActivityHidden,
   getGroupsConfigForActivity,
 };

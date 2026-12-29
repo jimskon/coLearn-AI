@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { classPath, groupByTerm, kindOf, KIND_LABELS, lastClass, rememberClass, staffCard, studentCard, workTab, WORK_TABS } from '../src/utils/classPages.js';
+import { utcToLocalInputValue } from '../src/utils/time.js';
+import { byUnit, classPath, groupByTerm, kindOf, KIND_LABELS, lastClass, moved, rememberClass, staffCard, studentCard, workTab, WORK_TABS } from '../src/utils/classPages.js';
 
 const now = new Date('2026-12-01T12:00:00Z');
 const act = (mode, more = {}) => ({
@@ -78,6 +79,43 @@ test('times are shown while they matter', () => {
   const opened = studentCard(act('test', { run: { opens_at: '2026-12-01 11:00:00', minutes: 30 } }), { now });
   assert.deepEqual(opened.tags, []);
   assert.equal(opened.action.label, 'Start');
+});
+
+test('work that is not open yet shows when it opens, and no button', () => {
+  const later = { opens_at: '2026-12-02 14:00:00' };
+  for (const mode of ['group', 'assignment', 'practice', 'demo']) {
+    const card = studentCard(act(mode, later), { now });
+    assert.equal(card.action, null, mode);
+    assert.match(card.tags[0].text, /^Opens /, mode);
+    assert.doesNotMatch(card.facts.join(), /not been added/, mode);
+    assert.ok(studentCard(act(mode, later), { now: new Date('2026-12-02T14:00:01Z') }).action, `${mode}: open now`);
+  }
+  assert.equal(studentCard(act('group', { ...later, can_try: true }), { now }).action, null);
+  assert.equal(studentCard(act('group', { ...later, student_status: 'complete' }), { now }).action.label, 'Review');
+});
+
+test('the instructor sees the dates before there are groups', () => {
+  const card = staffCard(act('assignment', { opens_at: '2026-12-02 14:00:00', due_at: '2026-12-09 14:00:00' }), 3, { now });
+  assert.deepEqual(card.tags.map((t) => t.text.split(' ')[0]), ['Opens', 'Due']);
+  assert.deepEqual(card.facts, ['Not set up yet']);
+  assert.deepEqual(staffCard(act('test', { minutes: 50 }), 3, { now }).facts, ['Not set up yet', '50 minutes']);
+});
+
+test('activities are grouped by unit, the rest last', () => {
+  const units = [{ id: 2, name: 'Week 1' }, { id: 1, name: 'Week 2' }, { id: 3, name: 'Week 3' }];
+  const items = [{ n: 'a', unit_id: 2 }, { n: 'b', unit_id: 1 }, { n: 'c', unit_id: null }, { n: 'd', unit_id: 99 }];
+  const names = (o) => byUnit(items, units, o).map((g) => [g.unit?.name ?? null, g.items.map((i) => i.n).join('')]);
+  assert.deepEqual(names(), [['Week 1', 'a'], ['Week 2', 'b'], [null, 'cd']]);
+  assert.deepEqual(names({ empty: true }), [['Week 1', 'a'], ['Week 2', 'b'], ['Week 3', ''], [null, 'cd']]);
+  assert.deepEqual(byUnit([], units), []);
+  assert.deepEqual([moved([1, 2, 3], 3, -1), moved([1, 2, 3], 1, 1)], [[1, 3, 2], [2, 1, 3]]);
+});
+
+test('a stored time is put in a date field in local time', () => {
+  const back = new Date(utcToLocalInputValue('2026-12-02 14:00:00')).toISOString();
+  assert.equal(back, '2026-12-02T14:00:00.000Z');
+  assert.equal(utcToLocalInputValue('2026-12-02T14:00:00.000Z'), utcToLocalInputValue('2026-12-02 14:00:00'));
+  assert.equal(utcToLocalInputValue(null), '');
 });
 
 test('the instructor is taken to the page that does the job', () => {

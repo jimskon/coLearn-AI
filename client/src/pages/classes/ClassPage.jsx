@@ -4,11 +4,13 @@ import { Alert, Spinner } from 'react-bootstrap';
 import { useUser } from '../../context/UserContext';
 import { API_BASE_URL } from '../../config';
 import { rememberClass, WORK_TABS } from '../../utils/classPages';
+import { parseUtcDbDatetime } from '../../utils/time';
 import ManageCourseStudentsPage from '../ManageCourseStudentsPage';
 import ManageCourseProgressPage from '../ManageCourseProgressPage';
 import ManageCourseTestsPage from '../ManageCourseTestsPage';
 import ManageCourseHWPage from '../ManageCourseHWPage';
 import ClassHeader from './ClassHeader';
+import ClassSchedule from './ClassSchedule';
 import ClassSettings from './ClassSettings';
 import StaffClass from './StaffClass';
 import StudentClass from './StudentClass';
@@ -19,6 +21,7 @@ const STUDENT_TABS = [
 ];
 const STAFF_TABS = [
   ...WORK_TABS,
+  { id: 'schedule', label: 'Schedule' },
   { id: 'people', label: 'People' },
   { id: 'results', label: 'Results' },
   { id: 'settings', label: 'Settings' },
@@ -35,6 +38,7 @@ async function api(path, options) {
   if (!res.ok) throw Object.assign(new Error(data.error || `HTTP ${res.status}`), { status: res.status });
   return data;
 }
+const MAX_WAIT_MS = 24 * 3600 * 1000;
 const send = (method, body) => ({
   method,
   headers: { 'Content-Type': 'application/json' },
@@ -76,6 +80,7 @@ export default function ClassPage() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [busyId, setBusyId] = useState(null);
+  const [saving, setSaving] = useState(false);
   const wanted = useRef(courseId);
   wanted.current = courseId;
   const userId = user?.id;
@@ -107,6 +112,15 @@ export default function ClassPage() {
     document.addEventListener('visibilitychange', onVisible);
     return () => document.removeEventListener('visibilitychange', onVisible);
   }, [courseId, load, navigate, userId, userLoading]);
+
+  // A student who waits on this page gets the button when the activity opens.
+  useEffect(() => {
+    if (data?.course.my_role !== 'student') return undefined;
+    const waits = data.activities.map((a) => (a.opens_at ? parseUtcDbDatetime(a.opens_at) - Date.now() : 0)).filter((ms) => ms > 0);
+    if (!waits.length || Math.min(...waits) > MAX_WAIT_MS) return undefined;
+    const timer = setTimeout(load, Math.min(...waits) + 1000);
+    return () => clearTimeout(timer);
+  }, [data, load]);
 
   useEffect(() => {
     if (!userId) return;
@@ -160,6 +174,22 @@ export default function ClassPage() {
     }));
   });
 
+  /** Saves a change to the schedule and shows the result. False when it was refused. */
+  const saveSchedule = async (method, path, body) => {
+    setSaving(true);
+    setNotice('');
+    try {
+      await api(`/courses/${courseId}${path}`, send(method, body));
+      await load();
+      return true;
+    } catch (err) {
+      setNotice(err.message || 'That was not saved. Try again.');
+      return false;
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const copyLink = async (activity) => {
     const url = `${window.location.origin}/launch/${courseId}/${activity.activity_id}`;
     try {
@@ -171,7 +201,19 @@ export default function ClassPage() {
   };
 
   const content = () => {
-    if (!staff) return <StudentClass course={course} activities={current.activities} tab={tab} onOpen={open} busyId={busyId} />;
+    if (!staff) return <StudentClass course={course} activities={current.activities} units={current.units} tab={tab} onOpen={open} busyId={busyId} />;
+    if (tab === 'schedule') {
+      return (
+        <ClassSchedule
+          key={courseId}
+          units={current.units}
+          activities={current.activities}
+          canEdit={!user?.demo_mode}
+          save={saveSchedule}
+          busy={saving}
+        />
+      );
+    }
     if (tab === 'people') return <div className="cp-embedded"><ManageCourseStudentsPage key={courseId} embedded /></div>;
     if (tab === 'results') return <Results key={courseId} courseId={courseId} part={part} canResearch={course.can_research} />;
     if (tab === 'settings') return <ClassSettings key={courseId} course={course} onSaved={load} />;
@@ -180,6 +222,7 @@ export default function ClassPage() {
         key={tab}
         course={course}
         activities={current.activities}
+        units={current.units}
         tab={tab}
         canAuthor={canAuthor}
         onOpen={open}
@@ -197,7 +240,7 @@ export default function ClassPage() {
         {error && (
           <Alert variant="danger" className="mt-4">{error} <Link to="/classes">All your classes</Link></Alert>
         )}
-        {notice && <Alert variant="info" className="mt-4 mb-0" dismissible onClose={() => setNotice('')}>{notice}</Alert>}
+        {notice && <Alert variant="info" className="cp-notice mt-4 mb-0" dismissible onClose={() => setNotice('')}>{notice}</Alert>}
         {!current && !error && <Spinner animation="border" className="mt-4" role="status" aria-label="Loading the class" />}
         {current && <div className="cp-body">{content()}</div>}
       </div>

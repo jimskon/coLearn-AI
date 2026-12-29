@@ -4,6 +4,7 @@ const { listCourseActivities } = require('./controller');
 const { isStaff } = require('../middleware/access');
 const { filterAccessibleCourses } = require('../research/access');
 const { upcomingRuns } = require('./testStudent');
+const { classItems, closedReason, listUnits } = require('./schedule');
 const { ensureDemoModeSchema } = require('../utils/demoModeSchema');
 
 // Work that was handed in and is not yet marked as reviewed. Only tests and
@@ -72,10 +73,7 @@ async function staffCounts(courseId) {
             SUM(ai.progress_status = 'completed') AS finished,
             SUM(ai.progress_status = 'in_progress') AS working,
             SUM(ai.submitted_at IS NOT NULL) AS submitted,
-            SUM(${TO_REVIEW}) AS to_review,
-            MAX(ai.assignment_due_at) AS due_at,
-            MAX(ai.test_start_at) AS opens_at,
-            MAX(ai.test_duration_minutes) AS minutes
+            SUM(${TO_REVIEW}) AS to_review
        FROM activity_instances ai
        JOIN pogil_activities a ON a.id = ai.activity_id
       WHERE ai.course_id = ? AND COALESCE(ai.group_number, 1) <> 0
@@ -88,9 +86,6 @@ async function staffCounts(courseId) {
     working: Number(r.working || 0),
     submitted: Number(r.submitted || 0),
     to_review: Number(r.to_review || 0),
-    due_at: r.due_at,
-    opens_at: r.opens_at,
-    minutes: Number(r.minutes || 0),
   }]));
 }
 
@@ -155,7 +150,39 @@ async function testStudentCards(courseId, runs) {
   };
 }
 
-// GET /api/courses/:courseId/overview: the class and its activities.
+/** By unit, those without one last; then as the instructor ordered them; then as in the library. */
+function inScheduleOrder(activities, items, units) {
+  const unitRank = new Map(units.map((u, i) => [u.id, i]));
+  const rank = (a) => {
+    const item = items.get(a.activity_id);
+    return [unitRank.get(item?.unit_id) ?? units.length, item?.position ?? Infinity, a.order_index ?? Infinity];
+  };
+  return activities
+    .map((a) => [a, rank(a)])
+    .sort(([, x], [, y]) => {
+      const i = x.findIndex((v, n) => v !== y[n]);
+      return i < 0 ? 0 : x[i] < y[i] ? -1 : 1;
+    })
+    .map(([a]) => a);
+}
+
+/** What the page needs of the class's settings. Students get no dates of a test here: theirs are in their run. */
+function scheduleOf(activity, item, staff) {
+  const unit = { unit_id: item?.unit_id ?? null };
+  if (staff) {
+    return {
+      ...unit,
+      opens_at: item?.opens_at ?? null,
+      due_at: item?.due_at ?? null,
+      minutes: item?.minutes ?? null,
+      own_dates: item?.own_dates || 0,
+    };
+  }
+  const waiting = closedReason({ opens_at: item?.opens_at }, { timed: activity.activity_type === 'test' });
+  return { ...unit, opens_at: waiting ? waiting.opens_at : null };
+}
+
+// GET /api/courses/:courseId/overview: the class, its units and its activities, in order.
 async function getCourseOverview(req, res) {
   const courseId = Number(req.params.courseId);
   const { user } = req;
@@ -164,8 +191,11 @@ async function getCourseOverview(req, res) {
     const [[row]] = await db.query(`SELECT ${COURSE_COLUMNS} ${COURSE_JOINS} WHERE c.id = ?`, [courseId]);
     if (!row) return res.status(404).json({ error: 'Class not found' });
 
-    const activities = await listCourseActivities(courseId, user);
     const staff = isStaff(user);
+    const items = await classItems(db, courseId);
+    const units = await listUnits(db, courseId);
+    const activities = inScheduleOrder(await listCourseActivities(courseId, user), items, units);
+    const used = new Set(activities.map((a) => items.get(a.activity_id)?.unit_id));
     const extra = staff ? await staffCounts(courseId) : await studentRuns(courseId, user);
     const testCards = user.testCourseId ? await testStudentCards(courseId, extra) : null;
     const course = courseSummary(row, user);
@@ -174,6 +204,8 @@ async function getCourseOverview(req, res) {
 
     res.json({
       course,
+      // A student does not learn of a unit before there is something in it to see.
+      units: staff ? units : units.filter((u) => used.has(u.id)),
       activities: activities.map((a) => ({
         activity_id: a.activity_id,
         title: a.title,
@@ -183,6 +215,7 @@ async function getCourseOverview(req, res) {
         has_groups: a.has_groups,
         instance_id: a.instance_id,
         student_status: a.student_status,
+        ...scheduleOf(a, items.get(a.activity_id), staff),
         ...(staff
           ? { counts: extra.get(a.activity_id) || null }
           : testCards ? testCards(a) : { run: extra.get(a.instance_id) || null }),

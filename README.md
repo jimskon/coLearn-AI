@@ -183,6 +183,19 @@ The view refreshes every 10 seconds. If it says recording or observations are no
 
 ---
 
+## Schedule: units and dates
+
+The **Schedule** tab of a class groups its activities, assignments and quizzes/tests into units ("Week 3", "Lists"), puts them in order, and sets when each one opens, when an assignment is due, and how many minutes a test lasts. All of it can be set before any groups exist; setting up the activity then uses these dates.
+
+- **Opens.** Before this date students see the activity in their list with its opening date, but can't open it; the server refuses (`403`/`409`), also by a direct link. Finished work can always be looked at again. A test opens at its own start time, as before.
+- **Hidden** activities are not listed for students at all.
+- **Dates for one group or student.** Changing the date of a single run on View Groups (extra time) changes only that run. A later change to the class's date reaches every unsubmitted run that still had the class's old date, and leaves the others alone; the Schedule tab shows how many have their own dates.
+- **Deleting a unit** keeps its activities; they move to "Without a unit".
+
+Units are in `course_units` and the settings per activity in `course_items` (migration `032`, `server/courses/schedule.js`). An activity with nothing saved shows the dates most of its groups have, so classes set up earlier need no conversion. Times are stored in UTC and shown in the reader's own time zone.
+
+---
+
 ## Ended – incomplete
 
 A **group activity** run is ended when every student member has been away for **15 minutes** before finishing. The run must have at least one group submit. "Away" means no heartbeat; closing the page counts at once.

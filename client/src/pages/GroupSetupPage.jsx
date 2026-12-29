@@ -88,6 +88,18 @@ export default function GroupSetupPage() {
       .catch(err => console.error('❌ Failed to load students:', err));
   }, [courseId, activityId]);
 
+  // Start from what the class's schedule says.
+  useEffect(() => {
+    fetch(`${API_BASE_URL}/api/courses/${courseId}/activities/${activityId}/settings`, { credentials: 'include' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((item) => {
+        if (item?.opens_at) setTestStartAt((now) => now || utcToLocalInputValue(item.opens_at));
+        if (item?.minutes) setTestDurationMinutes(item.minutes);
+        if (item?.due_at) setAssignmentDueAt((now) => now || utcToLocalInputValue(item.due_at));
+      })
+      .catch(() => {});
+  }, [courseId, activityId]);
+
   // Instance name, shown under the heading.
   useEffect(() => {
     fetch(`${API_BASE_URL}/api/courses/${courseId}/info`, { credentials: 'include' })

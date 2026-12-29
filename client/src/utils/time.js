@@ -1,9 +1,8 @@
 // client/src/utils/time.js
-// Convert UTC ISO string -> "YYYY-MM-DDTHH:MM" in local time
+// UTC time (ISO, or as the database gives it) -> "YYYY-MM-DDTHH:MM" in local time
 export function utcToLocalInputValue(utcString) {
-  if (!utcString) return '';
-
-  const d = new Date(utcString); // interpreted as UTC, but getters are local
+  const d = parseUtcDbDatetime(utcString); // the getters are local
+  if (!d) return '';
   const pad = (n) => String(n).padStart(2, '0');
 
   const year = d.getFullYear();

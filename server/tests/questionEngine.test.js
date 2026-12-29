@@ -333,3 +333,14 @@ test('test questions: research tags are not part of the text the grader reads', 
   assert.doesNotMatch(tq[0].questionText, /questiontype|cognitivetag/);
   assert.match(tq[0].questionText, /What does x hold\?/);
 });
+
+test('isNamed tells an activity with question names from one without', () => {
+  const { isNamed, nameQuestions } = require('../../shared/questionEngine.cjs');
+  const text = '\\questiongroup{G}\n\\question{A}\n\\endquestion\n\\endquestiongroup';
+  assert.equal(isNamed(text), false);
+  assert.equal(isNamed(nameQuestions(text).text), true);
+  assert.equal(isNamed(''), false);
+  // Named once, always the same: opening and saving again changes nothing.
+  const named = nameQuestions(text).text;
+  assert.equal(nameQuestions(named).text, named);
+});

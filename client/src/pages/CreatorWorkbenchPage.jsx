@@ -604,6 +604,22 @@ function getQuestionCodeBlock(sourceText, block, requestedType = '') {
   return null;
 }
 
+/** Names that already hold stored answers in some run of this activity. */
+async function loadUsedQuestionNames(classId, activityId) {
+  try {
+    const res = await fetch(`${API_BASE_URL}/api/classes/${classId}/creator-draft/${activityId}/question-names`, { credentials: 'include' });
+    const data = res.ok ? await res.json() : {};
+    return Array.isArray(data?.usedNames) ? data.usedNames : [];
+  } catch {
+    return [];
+  }
+}
+
+/** An activity's text with its questions named, if none of them are yet. */
+function openForEditing(text, usedNames = []) {
+  return questionEngine.isNamed(text) ? text : questionEngine.nameQuestions(text, { usedNames }).text;
+}
+
 export default function CreatorWorkbenchPage() {
   const { classId, activityId } = useParams();
   const navigate = useNavigate();
@@ -727,23 +743,14 @@ export default function CreatorWorkbenchPage() {
   // Question names that already hold stored answers in some run of this
   // activity. New questions never get one (see nameQuestionsForEdit).
   const [usedQuestionNames, setUsedQuestionNames] = useState([]);
-  useEffect(() => {
-    if (!activity?.id || !effectiveClassId) return undefined;
-    let cancelled = false;
-    fetch(`${API_BASE_URL}/api/classes/${effectiveClassId}/creator-draft/${activity.id}/question-names`, { credentials: 'include' })
-      .then((res) => (res.ok ? res.json() : { usedNames: [] }))
-      .then((data) => { if (!cancelled) setUsedQuestionNames(Array.isArray(data?.usedNames) ? data.usedNames : []); })
-      .catch(() => { if (!cancelled) setUsedQuestionNames([]); });
-    return () => { cancelled = true; };
-  }, [activity?.id, effectiveClassId]);
 
-  // Name questions around an edit that adds, moves or removes them. Before the
-  // edit, an unnamed activity is named by position (no stored answer's key
-  // changes); after it, any new question gets a fresh name that no question
-  // has used. From then on moving questions never moves their answers. Only
-  // question lines change, in place, so source line numbers stay valid.
+  // Every question has a name while it is edited. An activity saved without
+  // names gets them when it is opened (openForEditing), by position, so no
+  // stored answer's key changes; they are stored with the next save. A question
+  // added later gets a fresh name that no question has used. So moving
+  // questions, here or in another LLM, never moves their answers. Only question
+  // lines change, in place, so source line numbers stay valid.
   const nameQuestionsForEdit = (text) => questionEngine.nameQuestions(text, { usedNames: usedQuestionNames }).text;
-  const NAMED_NOTICE = ' Questions are now named (\\question[1a]{...}) so their answers stay with them when they move.';
   const editLockedByAnotherUser = editLease.status === 'locked';
   const activeBlocks = proposal?.blocks || blocks;
   const activeIssues = proposal?.issues || parseIssues;
@@ -831,7 +838,7 @@ export default function CreatorWorkbenchPage() {
     setRawText(nextSource);
     setSandboxUrl('');
     selectInsertedQuestion(parsed, insertionIndex + 1);
-    setNotice(`Added a new question. Use the Question Panel to edit it.${baseText !== rawText ? NAMED_NOTICE : ''}`);
+    setNotice('Added a new question. Use the Question Panel to edit it.');
     setTimeout(() => setNotice(''), 2400);
   }
 
@@ -862,7 +869,7 @@ export default function CreatorWorkbenchPage() {
     setRawText(nextSource);
     setSandboxUrl('');
     selectInsertedQuestion(parsed, insertionIndex + 2);
-    setNotice(`Added a new question group. Use the Question Panel to edit its starter question.${baseText !== rawText ? NAMED_NOTICE : ''}`);
+    setNotice('Added a new question group. Use the Question Panel to edit its starter question.');
     setTimeout(() => setNotice(''), 2400);
   }
 
@@ -1184,15 +1191,17 @@ export default function CreatorWorkbenchPage() {
         const activityData = await activityRes.json();
         if (!activityRes.ok) throw new Error(activityData?.error || 'Failed to load activity.');
 
-        const sourceRes = await fetch(`${API_BASE_URL}/api/activities/${activityId}/source`, {
-          credentials: 'include',
-        });
+        const [sourceRes, usedNames] = await Promise.all([
+          fetch(`${API_BASE_URL}/api/activities/${activityId}/source`, { credentials: 'include' }),
+          loadUsedQuestionNames(activityData.class_id, activityId),
+        ]);
         const sourceData = await sourceRes.json();
         if (!sourceRes.ok) throw new Error(sourceData?.error || 'Failed to load activity source.');
 
-        const text = Array.isArray(sourceData?.lines)
+        const text = openForEditing(Array.isArray(sourceData?.lines)
           ? sourceData.lines.join('\n')
-          : String(sourceData?.text || activityData?.content_text || '');
+          : String(sourceData?.text || activityData?.content_text || ''), usedNames);
+        setUsedQuestionNames(usedNames);
 
         setActivity({
           ...activityData,
@@ -1425,10 +1434,10 @@ export default function CreatorWorkbenchPage() {
       // server response supplies a different (usually English) header.
       const selectedLanguage = markupHeaderValue(advancedDraft.language) || defaultLanguage;
       const generatedSourceText = data.content_text || '';
-      const sourceText = writeActivitySettings(
+      const sourceText = openForEditing(writeActivitySettings(
         useLabBoilerplate ? labBoilerplateSource : generatedSourceText,
         { language: selectedLanguage },
-      );
+      ));
       if (useLabBoilerplate || sourceText !== generatedSourceText) {
         const sourceRes = await fetch(`${API_BASE_URL}/api/activities/${data.id}/source`, {
           method: 'PUT',
@@ -1538,8 +1547,20 @@ export default function CreatorWorkbenchPage() {
     setNotice('Lab boilerplate loaded. Review it, then click Save to replace this draft.');
   };
 
-  const saveSource = async (sourceText = rawText) => {
+  const saveSource = async (editedText = rawText) => {
     if (!activity?.id) throw new Error('Create a draft before saving.');
+    // Text pasted over the whole activity without its names is numbered by
+    // position again, so earlier answers may no longer fit.
+    if (usedQuestionNames.length && questionEngine.isNamed(savedSourceText)
+      && editedText.trim() && !questionEngine.isNamed(editedText)
+      && !window.confirm(
+        'This text has none of the question names (\\question[1a]{...}) that keep students\' answers attached. '
+        + 'The questions will be numbered by position again, so earlier answers may land on the wrong question '
+        + 'if any were added, removed or moved.\n\nSave anyway?'
+      )) {
+      throw new Error('Not saved. Nothing was changed.');
+    }
+    const sourceText = nameQuestionsForEdit(editedText); // questions typed in Source
     const validation = validateActivityMarkup(sourceText);
     if (!validation.valid) {
       const first = validation.issues[0];
@@ -1593,6 +1614,10 @@ export default function CreatorWorkbenchPage() {
           ?? null,
       }));
       setSavedSourceText(sourceText);
+      if (sourceText !== editedText) {
+        // Keep anything typed while the save was on its way.
+        setRawText((current) => (current === editedText ? sourceText : current));
+      }
       setSavedSourceRevision(Number(data?.metadata?.source_revision ?? data?.source_revision ?? savedSourceRevision ?? 0));
       setGroupsNotice(behindNotice(data?.groups_behind));
       setNotice(activity?.sheet_url
@@ -1607,15 +1632,16 @@ export default function CreatorWorkbenchPage() {
 
   // The text a version restore made current, already saved by the server.
   const showRestored = (data) => {
-    setRawText(data.text);
-    setSavedSourceText(data.text);
+    const text = openForEditing(data.text, usedQuestionNames);
+    setRawText(text);
+    setSavedSourceText(text);
     setSavedSourceRevision(Number(data.source_revision));
     setVisualUndoStack([]);
-    compileText(data.text);
+    compileText(text);
     setActivity((prev) => ({
       ...(prev || {}),
       title: data.title || prev?.title,
-      content_text: data.text,
+      content_text: text,
       source_type: 'local',
       source_updated_at: data.source_updated_at,
       source_revision: data.source_revision,
@@ -1684,14 +1710,15 @@ export default function CreatorWorkbenchPage() {
       });
       const data = await readJsonResponse(res);
       if (!res.ok) throw new Error(data?.error || 'Could not import the linked Google Doc.');
-      setRawText(data.text || '');
-      setSavedSourceText(data.text || '');
+      const text = openForEditing(data.text || '', usedQuestionNames);
+      setRawText(text);
+      setSavedSourceText(text);
       setSavedSourceRevision(Number(data.source_revision ?? savedSourceRevision ?? 0));
-      compileText(data.text || '');
+      compileText(text);
       setActivity((prev) => ({
         ...(prev || {}),
         title: data.title || prev?.title,
-        content_text: data.text || '',
+        content_text: text,
         source_type: 'local',
         source_updated_at: data.source_updated_at || prev?.source_updated_at || null,
         source_revision: data.source_revision ?? prev?.source_revision ?? 0,
@@ -1822,15 +1849,11 @@ export default function CreatorWorkbenchPage() {
     // A named activity must stay named: a revision that dropped every name
     // would put answers back on positions, under the wrong questions. Any
     // question the revision added gets a fresh name.
-    const isNamed = (text) => questionEngine.outlineActivity(text).questions.some((q) => q.named);
-    let acceptedText = proposal.text;
-    if (isNamed(rawText)) {
-      if (!isNamed(proposal.text)) {
-        setError('Revision not applied: it dropped the question names (\\question[1a]{...}) that keep students\' answers attached. Ask for the revision again, keeping the names.');
-        return;
-      }
-      acceptedText = nameQuestionsForEdit(proposal.text);
+    if (questionEngine.isNamed(rawText) && !questionEngine.isNamed(proposal.text)) {
+      setError('Revision not applied: it dropped the question names (\\question[1a]{...}) that keep students\' answers attached. Ask for the revision again, keeping the names.');
+      return;
     }
+    const acceptedText = nameQuestionsForEdit(proposal.text);
     // The path that carried the risk: a whole-draft revision replaces every
     // line, so anything the model quietly dropped goes with it.
     if (!confirmStructuralRemovals(rawText, acceptedText, 'accepting this revision')) {
@@ -1948,11 +1971,8 @@ export default function CreatorWorkbenchPage() {
   const hasUnnamedQuestions = activeIssues.some((issue) => issue.code === 'unnamed');
 
   const applyVisualSource = (proposedText, label) => {
-    // In a named activity, a question this change adds (an AI revision, say)
-    // gets a fresh name here.
-    const nextText = questionEngine.outlineActivity(proposedText).questions.some((q) => q.named)
-      ? nameQuestionsForEdit(proposedText)
-      : proposedText;
+    // A question this change adds (an AI revision, say) gets a fresh name here.
+    const nextText = nameQuestionsForEdit(proposedText);
     const validation = validateActivityMarkup(nextText);
     if (!validation.valid) {
       const first = validation.issues[0];
@@ -2221,7 +2241,7 @@ export default function CreatorWorkbenchPage() {
     setSandboxUrl('');
     setSelectedPreviewKey('');
     compileText(nextText);
-    setNotice(`Removed question group.${baseText !== rawText ? NAMED_NOTICE : ''}`);
+    setNotice('Removed question group.');
     setTimeout(() => setNotice(''), 2400);
   };
 
@@ -2251,7 +2271,7 @@ export default function CreatorWorkbenchPage() {
     setSandboxUrl('');
     setSelectedPreviewKey('');
     compileText(nextText);
-    setNotice(`Removed question.${baseText !== rawText ? NAMED_NOTICE : ''}`);
+    setNotice('Removed question.');
     setTimeout(() => setNotice(''), 2400);
   };
 
@@ -2276,7 +2296,7 @@ export default function CreatorWorkbenchPage() {
     setRawText(nextText);
     setSandboxUrl('');
     selectMovedQuestion(parsed, targetMeta.questionLine);
-    setNotice(`Moved question ${direction < 0 ? 'up' : 'down'}.${baseText !== rawText ? NAMED_NOTICE : ''}`);
+    setNotice(`Moved question ${direction < 0 ? 'up' : 'down'}.`);
     setTimeout(() => setNotice(''), 1800);
   };
 
@@ -2301,7 +2321,7 @@ export default function CreatorWorkbenchPage() {
     setRawText(nextText);
     setSandboxUrl('');
     selectMovedQuestionGroup(parsed, targetMeta.groupLine);
-    setNotice(`Moved question group ${direction < 0 ? 'up' : 'down'} within this section.${baseText !== rawText ? NAMED_NOTICE : ''}`);
+    setNotice(`Moved question group ${direction < 0 ? 'up' : 'down'} within this section.`);
     setTimeout(() => setNotice(''), 1800);
   };
 

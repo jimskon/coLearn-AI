@@ -370,6 +370,11 @@
     return null;
   }
 
+  /** Does any question in this activity carry a name? */
+  function isNamed(text) {
+    return outlineActivity(text).questions.some((q) => q.named);
+  }
+
   /**
    * Give every unnamed question a name, in the author's text.
    *
@@ -436,6 +441,7 @@
   }
 
   return {
+    isNamed,
     nameQuestions,
     namesInAnswerKeys,
     freshName,

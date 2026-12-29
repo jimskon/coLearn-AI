@@ -21,6 +21,20 @@ export function versionSource(version) {
   }
 }
 
+const unnamed = (text) => String(text ?? '').replace(/^(\s*\\question)\[[^\]\n{}]*\](?=\{)/gm, '$1');
+
+/**
+ * Two versions ready to compare. When only one of them has question names
+ * (\question[2a]{...}, added when an activity is first edited), the names are
+ * left out, or every question would look changed.
+ */
+export function comparable(from, to) {
+  const [a, b] = [unnamed(from), unnamed(to)];
+  const named = [a !== String(from ?? ''), b !== String(to ?? '')];
+  const oneNamed = named[0] !== named[1] && String(from ?? '').trim() !== '' && String(to ?? '').trim() !== '';
+  return oneNamed ? { from: a, to: b, namesAdded: named[1] } : { from, to, namesAdded: false };
+}
+
 export const groupsText = (n) => (n ? `Used by ${count(n, 'group')}` : '');
 
 /**

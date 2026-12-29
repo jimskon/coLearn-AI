@@ -8,7 +8,7 @@ const { inferAuthoredModeFromActivity } = require('../utils/activityType');
 const { ensureDemoModeSchema } = require('../utils/demoModeSchema');
 const { ensureActivitySourceSchema } = require('../utils/activitySourceSchema');
 const { recordAuditEvent } = require('../utils/auditLogger');
-const { namesInAnswerKeys } = require('../../shared/questionEngine.cjs');
+const { nameQuestions, namesInAnswerKeys } = require('../../shared/questionEngine.cjs');
 const { isStaff, isDemoGuest } = require('../middleware/access');
 
 // Creator models come from CREATOR_MODELS in server/.env (first = default).
@@ -226,6 +226,9 @@ exports.createActivityForClass = async (req, res) => {
     return res.status(400).json({ error: 'Local activities require content_text.' });
   }
 
+  // Questions are named from the start, so no later edit can move their answers.
+  const contentText = normalizedSourceType === 'local' ? nameQuestions(content_text).text : null;
+
   try {
     await ensureActivitySourceSchema();
     const [result] = await db.query(
@@ -237,7 +240,7 @@ exports.createActivityForClass = async (req, res) => {
         title,
         normalizedSourceType === 'remote' ? sheet_url : null,
         normalizedSourceType,
-        normalizedSourceType === 'local' ? content_text : null,
+        contentText,
         normalizedSourceType,
         order_index,
         classId,
@@ -257,7 +260,7 @@ exports.createActivityForClass = async (req, res) => {
       title,
       sheet_url: normalizedSourceType === 'remote' ? sheet_url : null,
       source_type: normalizedSourceType,
-      content_text: normalizedSourceType === 'local' ? content_text : null,
+      content_text: contentText,
       source_updated_at: created?.source_updated_at || null,
       order_index,
       class_id: Number(classId),
@@ -843,7 +846,7 @@ exports.createCreatorDraft = async (req, res) => {
       const modeIndex = contentLines.findIndex((line) => /^\\mode\{[\s\S]*\}\s*$/.test(line.trim()));
       contentLines.splice(modeIndex >= 0 ? modeIndex + 1 : 0, 0, languageLine);
     }
-    const contentText = contentLines.join('\n');
+    const contentText = nameQuestions(contentLines.join('\n')).text;
 
     const [result] = await db.query(
       `INSERT INTO pogil_activities
@@ -994,7 +997,7 @@ async function insertImportedActivity({
 
   if (importMode === 'local') {
     const lines = await fetchGoogleDocLinesByUrl(googleUrl);
-    const contentText = lines.join('\n');
+    const contentText = nameQuestions(lines.join('\n')).text;
 
     const [result] = await db.query(
       `INSERT INTO pogil_activities

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { behindNotice, courseName, versionSource } from '../src/utils/versions.js';
+import { behindNotice, comparable, courseName, versionSource } from '../src/utils/versions.js';
 
 const now = Date.UTC(2026, 11, 28, 18);
 const hoursAgo = (h) => now - h * 3600 * 1000;
@@ -21,4 +21,16 @@ test('classes and versions are named in plain words', () => {
   assert.equal(courseName({ name: 'Intro' }), 'Intro');
   assert.equal(versionSource({ origin: 'restore', restoredFrom: 2 }), 'Restored from version 2');
   assert.equal(versionSource({ origin: 'editor' }), 'Saved in the editor');
+});
+
+test('adding question names does not make every question look changed', () => {
+  const old = '\\questiongroup{G}\n\\question{One}\n\\question{Two}';
+  const named = '\\questiongroup{G}\n\\question[1a]{One}\n\\question[1b]{Two, reworded}';
+  const shown = comparable(old, named);
+  assert.equal(shown.from, old);
+  assert.equal(shown.to, '\\questiongroup{G}\n\\question{One}\n\\question{Two, reworded}');
+  assert.equal(shown.namesAdded, true);
+  // Both named: a changed name is a real change. Nothing before: shown as written.
+  assert.equal(comparable(named, named.replace('1b', '1c')).to, named.replace('1b', '1c'));
+  assert.equal(comparable('', named).to, named);
 });

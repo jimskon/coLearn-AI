@@ -308,6 +308,28 @@ test('class activity routes create, list, update, and delete an activity', async
   assert.deepEqual(listAfterDelete.body, []);
 });
 
+test('a new activity has its questions named, in the text that is stored', async () => {
+  await ensureSchema();
+  const classId = await createClassRecord();
+  const createdBy = await createUser('creator');
+  const create = await requestJson(`/api/classes/${classId}/activities`, {
+    method: 'POST',
+    body: {
+      name: uniqueName('named-activity').toLowerCase(),
+      title: 'Named',
+      source_type: 'local',
+      content_text: '\\title{Named}\n\\questiongroup{G}\n\\question{One}\n\\endquestion\n\\question{Two}\n\\endquestion\n\\endquestiongroup',
+      order_index: 0,
+      createdBy,
+    },
+  });
+  assert.equal(create.status, 201);
+  remember('activities', create.body.id);
+  assert.match(create.body.content_text, /\\question\[1a\]\{One\}[\s\S]*\\question\[1b\]\{Two\}/);
+  const [[row]] = await db.query('SELECT content_text FROM pogil_activities WHERE id = ?', [create.body.id]);
+  assert.equal(row.content_text, create.body.content_text);
+});
+
 test('Google export mapping attaches only matching local markup to new Google Docs', async () => {
   await ensureSchema();
   const classId = await createClassRecord();
@@ -327,6 +349,7 @@ test('Google export mapping attaches only matching local markup to new Google Do
     },
   });
   assert.equal(create.status, 201);
+  const stored = create.body.content_text; // what an export holds: the questions are named
   remember('activities', create.body.id);
 
   await db.query(
@@ -348,7 +371,7 @@ test('Google export mapping attaches only matching local markup to new Google Do
       class_id: classId,
       activities: [{
         activity_id: create.body.id,
-        content_hash: sourceHash(contentText),
+        content_hash: sourceHash(stored),
         google_doc_url: googleDocUrl,
       }],
     },
@@ -366,7 +389,7 @@ test('Google export mapping attaches only matching local markup to new Google Do
   );
   assert.equal(updated.source_type, 'local');
   assert.equal(updated.sheet_url, googleDocUrl);
-  assert.equal(updated.local_source_hash, sourceHash(contentText));
+  assert.equal(updated.local_source_hash, sourceHash(stored));
   assert.equal(updated.remote_source_hash, null);
   assert.equal(updated.remote_updated_at, null);
   assert.equal(updated.last_synced_hash, null);

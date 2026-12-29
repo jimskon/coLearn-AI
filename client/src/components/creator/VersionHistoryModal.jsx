@@ -3,7 +3,7 @@ import { Alert, Badge, Button, ButtonGroup, Modal, Spinner } from 'react-bootstr
 import { API_BASE_URL } from '../../config';
 import { formatLocalDateTime } from '../../utils/time';
 import { collapseUnchanged, countChanges, diffLines } from '../../utils/lineDiff';
-import { courseName, groupsText, versionSource } from '../../utils/versions';
+import { comparable, courseName, groupsText, versionSource } from '../../utils/versions';
 
 const LINE = {
   same: { background: 'transparent', mark: ' ' },
@@ -21,13 +21,16 @@ async function request(path, body) {
   return data;
 }
 
-function Changes({ from, to }) {
+function Changes({ from: before, to: after }) {
+  const { from, to, namesAdded } = comparable(before, after);
   const diff = diffLines(from, to);
   const { added, removed } = countChanges(diff);
-  if (!added && !removed) return <div className="text-muted small p-2">The text is the same.</div>;
+  if (!added && !removed) {
+    return <div className="text-muted small p-2">{namesAdded ? 'Only question names were added.' : 'The text is the same.'}</div>;
+  }
   return (
     <>
-      <div className="small text-muted mb-1">{`+${added} \u2212${removed} lines`}</div>
+      <div className="small text-muted mb-1">{`+${added} \u2212${removed} lines${namesAdded ? ', and question names were added' : ''}`}</div>
       <div className="border rounded font-monospace small" style={{ maxHeight: '45vh', overflow: 'auto' }}>
         {collapseUnchanged(diff, 2).map((line, i) => (line.type === 'skip' ? (
           <div key={i} className="text-muted fst-italic px-2 border-top border-bottom">
@@ -92,7 +95,7 @@ export default function VersionHistoryModal({ show, onHide, activityId, revision
     const question = tests
       ? `Regrade these tests with version ${current}? Their grades change only when you regrade each one.`
       : `Move these groups to version ${current}? They see it when they reload the page.`;
-    if (!window.confirm(`${question}\n\nAnswers stay with their question number, so do this only if no question was added, removed or reordered.`)) return;
+    if (!window.confirm(`${question}\n\nEach answer stays with the question of the same name, such as 2a, even if it moved.`)) return;
     run(async () => {
       const result = await request(`${activityId}/move-groups`, { courseId: course.courseId, which });
       const what = tests ? 'test' : 'group';

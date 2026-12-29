@@ -134,7 +134,7 @@ These records exist only from the day they were deployed. Runs that began before
 Every change to an activity's text is kept as a version (`activity_versions`, migration `031`); **History** in the editor lists them, shows what changed, and restores one as a new version.
 
 - A group works on one version from the moment a student first opens it (`activity_instances.activity_version_id`). Later edits never change what it sees, how it is graded, or how its answers read in research. Groups nobody has opened follow the activity.
-- To give a class a correction, use **Move … to version N** in History: groups still working, or finished tests that will be regraded with a corrected key. Answers are stored by question number, so this suits corrections, not added or reordered questions.
+- To give a class a correction, use **Move … to version N** in History: groups still working, or finished tests that will be regraded with a corrected key. Each answer stays with the question of the same name (`\question[2a]{...}`, see [MarkUp.md](MarkUp.md)). The editor names every question, and an activity that had no names keeps its old numbers as names, so this is safe after questions were moved or added.
 - Demos and sandbox runs always show the current text. Clearing a run or a practice test starts it over on the current version.
 - An activity that is still a linked Google Doc gets a version when a student opens it, from the Doc's text at that moment.
 

@@ -88,6 +88,7 @@ All answerable items (`\question`, `\textresponse`, code blocks, file blocks) mu
 | Syntax | Description | Example |
 |--------|-------------|---------|
 | `\question{...}` | Begins a question | `\question{Explain Dijkstra’s algorithm.}` |
+| `\question[2a]{...}` | The same, with the question's permanent name. The editor adds it; see below | `\question[2a]{Explain Dijkstra’s algorithm.}` |
 | `\endquestion` | Ends the question (required) | `\endquestion` |
 | `\responsemode{answer}` | Declares a normal answer question; optional because `answer` is the default | `\responsemode{answer}` |
 | `\responsemode{questions}` | Declares a question-writing task where the student should submit questions instead of answers | `\responsemode{questions}` |
@@ -100,6 +101,15 @@ All answerable items (`\question`, `\textresponse`, code blocks, file blocks) mu
 | `\choice{value}{points}` | A multiple-choice option with optional test-mode points | `\choice{Ottawa}{2}` |
 
 Every `\question` must explicitly end with `\endquestion`.
+
+### Question names
+
+Each question has a permanent name, such as `2a`, written in brackets: `\question[2a]{...}`. Students' answers are stored under it, so a question can be moved, and others added or removed, without its answers ending up on another question.
+
+- **You never have to write one.** New activities are named when they are created. An older activity is named when you open it in the editor, and the names are stored with your next save. A question you add gets a new name when you save.
+- **Never change, remove or reuse a name.** A question with another name is a new question: earlier answers no longer belong to it.
+- **Names say nothing about order.** After a move, `2a` can come after `2c`. Students always see questions numbered by position.
+- Names are unique within an activity, not across activities.
 
 Notes:
 

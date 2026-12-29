@@ -62,6 +62,10 @@ defines appears in the briefing, so the two cannot drift apart quietly.
 - **"Resolve parser errors before accepting this proposal."** The revision does
   not parse. The preview shows where. Usually a dropped `\endquestion` or an
   invented tag — paste the error back to the model and ask it to fix it.
+- **"It dropped the question names."** Every question carries a name,
+  `\question[2a]{...}`, that keeps students' answers attached. The model returned
+  the activity without them. Ask for it again with every name exactly as it was.
+  Questions the model adds have no name; the editor gives them one.
 - **A removal list you did not expect.** The model dropped something. Ask it to
   return the document again with that content restored, rather than accepting
   and re-adding by hand; the list tells you exactly what to name.

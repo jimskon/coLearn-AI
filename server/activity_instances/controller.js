@@ -21,6 +21,7 @@ const { JSDOM } = require('jsdom');
 const { recordAuditEvent } = require('../utils/auditLogger');
 const { clearCoaching } = require('../coaching/service');
 const { classItem, closedReason, runClosedReason, storeItem } = require('../courses/schedule');
+const { isStaff } = require('../middleware/access');
 const { ensureTestFocusSchema } = require('../utils/testFocusSchema');
 const { ensureAssignmentDueSchema } = require('../utils/assignmentDueSchema');
 const { ensureRandomizeOrderSchema } = require('../utils/randomizeOrderSchema');
@@ -521,6 +522,20 @@ function computeTestWindow(instance) {
 }
 
 
+/**
+ * Sends 403 and returns true when a student hands in work before the start.
+ * Handing in finishes a run, and a finished run's questions can be read.
+ * (An activity hidden meanwhile still takes the work of those who are in it.)
+ */
+async function rejectBeforeStart(req, res, instanceId) {
+  if (isStaff(req.user)) return false;
+  const closed = await runClosedReason(db, instanceId, { questions: true });
+  if (!closed?.opens_at) return false;
+  res.status(403).json(closed);
+  return true;
+}
+
+
 // ========== ROUTE CONTROLLERS ==========
 
 // Clear all responses for an instance and reset submission/reopen info
@@ -843,7 +858,7 @@ async function deleteActivityInstance(req, res) {
 async function getParsedActivityDoc(req, res) {
   const { instanceId } = req.params;
   try {
-    const closed = req.user?.role === 'student' && await runClosedReason(db, instanceId);
+    const closed = !isStaff(req.user) && await runClosedReason(db, instanceId, { questions: true });
     if (closed) return res.status(403).json(closed);
     // A student opening the run settles which version the group works on.
     const load = req.user?.role === 'student' ? openRunSource : loadRunSource;
@@ -1166,8 +1181,12 @@ async function getActivityInstanceById(req, res) {
       return res.status(404).json({ error: 'Instance not found' });
     }
 
-    const closed = req.user?.role === 'student' && await runClosedReason(db, id);
+    const student = !isStaff(req.user);
+    const closed = student && await runClosedReason(db, id);
     if (closed) return res.status(403).json(closed);
+
+    // The linked Google Doc holds the questions and the answer key.
+    if (student) delete instance.sheet_url;
 
     // Strip the raw code from student responses; expose only a boolean.
     // Professors (instructor/admin) see the actual code so they can display it.
@@ -1197,7 +1216,9 @@ async function getActivityInstanceById(req, res) {
       }
     }
 
-
+    // The page counts down by this clock, not by the student's. Read last, so
+    // that it is right when the answer arrives.
+    instance.server_now = Date.now();
     res.json(instance);
   } catch (err) {
     console.error('❌ Failed to fetch activity instance:', err);
@@ -1891,6 +1912,7 @@ async function submitGroupResponses(req, res) {
     : 1;
   const forceOverride = !!req.body?.forceOverride;
   if (await rejectIfEnded(instanceId, res)) return;
+  if (await rejectBeforeStart(req, res, instanceId)) return;
 
   const attempt = req.body?.attempt || {};
   const submissionString = String(attempt?.submissionString || '');
@@ -2788,6 +2810,10 @@ async function updateTestSettings(req, res) {
        WHERE id = ?`,
       [startForDb, minutes, instanceId]
     );
+    // A page waiting for the start counts down to the new one.
+    global.emitInstanceState?.(Number(instanceId), {
+      test_start_at: startForDb, test_duration_minutes: minutes, test_reopen_until: null,
+    });
 
     return res.json({ ok: true });
   } catch (err) {
@@ -3102,6 +3128,7 @@ async function submitTest(req, res) {
     const ok = role === 'instructor' || role === 'root' || role === 'creator';
     if (!ok) return res.status(403).json({ error: 'Forbidden (regrade requires instructor)' });
   }
+  if (await rejectBeforeStart(req, res, instanceId)) return;
 
   const lockName = `submitTest:${instanceId}`;
   await ensureAssignmentDueSchema();

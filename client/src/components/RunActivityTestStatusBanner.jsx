@@ -117,7 +117,7 @@ export default function RunActivityTestStatusBanner({
 
       {isStudent && lockedBefore && (
         <div className="small mt-1">
-          The test has not started yet. It will unlock at the start time.
+          The test has not started yet. The questions appear here by themselves at the start time, so keep this page open.
         </div>
       )}
 

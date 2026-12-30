@@ -12,6 +12,7 @@ export default function useRunActivitySync({
   instanceId,
   user,
   groups,
+  waitingForQuestions = false,
   canPollActiveStudent,
   canSendHeartbeat,
   progressStatus,
@@ -182,7 +183,9 @@ export default function useRunActivitySync({
     if (!canSendHeartbeat) return;
     if (String(progressStatus || '').toLowerCase() === 'completed') return;
     const sendHeartbeat = async () => {
-      if (!user?.id || !instanceId || !Array.isArray(groups) || groups.length === 0) return;
+      if (!user?.id || !instanceId || !Array.isArray(groups)) return;
+      // Someone waiting for a test to start is here too.
+      if (groups.length === 0 && !waitingForQuestions) return;
       try {
         await fetch(
           `${API_BASE_URL}/api/activity-instances/${instanceId}/heartbeat`,
@@ -244,6 +247,7 @@ export default function useRunActivitySync({
     user?.id,
     instanceId,
     groups,
+    waitingForQuestions,
     progressStatus,
     currentTimedSection?.key,
     currentTimedSection?.minutes,

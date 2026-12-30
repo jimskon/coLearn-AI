@@ -85,6 +85,7 @@ test.before(async () => {
   app.use('/api/courses', require('../courses/routes'));
   app.use('/api/groups', require('../groups/routes'));
   app.use('/api/activity-instances', require('../activity_instances/routes'));
+  for (const name of ['activities', 'classes', 'responses', 'coaching']) app.use(`/api/${name}`, require(`../${name}/routes`));
   server = http.createServer(app);
   await new Promise((resolve) => { server.listen(0, '127.0.0.1', resolve); });
   base = `http://127.0.0.1:${server.address().port}`;
@@ -249,4 +250,82 @@ test('before the opening date a group activity stays closed to students, by ever
   // A test's page opens early and waits there for its start.
   const [quiz] = await runs(ids.quiz);
   assert.equal((await call('ana', 'GET', `activity-instances/${quiz.id}`)).status, 200);
+});
+
+test('a test\'s questions stay on the server until it starts', async () => {
+  const quiz = await addActivity('Midterm', 'test', 10);
+  await db.query("UPDATE pogil_activities SET sheet_url = 'https://docs.google.com/document/d/midterm' WHERE id = ?", [quiz]);
+  const run = await addRun(quiz, 1, 'ana', { test_start_at: LATER, test_duration_minutes: 30, total_groups: 1 });
+  const at = `activity-instances/${run}`;
+  const questions = (who = 'ana', headers) => call(who, 'GET', `${at}/preview-doc`, null, headers);
+  const startsAt = (time, more = {}) => db.query('UPDATE activity_instances SET ? WHERE id = ?', [{ test_start_at: time, ...more }, run]);
+
+  // Whatever a student asks for, the question is not in the answer.
+  const reads = [
+    at, `${at}/preview-doc`, `${at}/responses`, `${at}/responses/history`, `${at}/groups`, `${at}/active-student`, `${at}/refresh-groups`,
+    `courses/${ids.course}/activities/${quiz}/launch`, `courses/${ids.course}/overview`, `courses/${ids.course}/activities`,
+    `groups/instance/${run}`, `activities/${quiz}`, `activities/${quiz}/source`, `activities/${quiz}/versions`, `activities/${quiz}/versions/1`,
+    `classes/${ids.cls}/activities`, `responses/${run}`, `responses/${run}/group`, `coaching/${run}`,
+  ];
+  for (const route of reads) {
+    const { body } = await call('ana', 'GET', route);
+    assert.doesNotMatch(JSON.stringify(body), /Why\?|docs\.google\.com/, route);
+  }
+  const refused = await questions();
+  assert.equal(refused.status, 403);
+  assert.deepEqual([refused.body.opens_at, 'lines' in refused.body], [LATER, false]);
+
+  // The page itself opens, and knows what time it is on the server.
+  const page = await call('ana', 'GET', at);
+  assert.deepEqual([page.status, page.body.test_start_at], [200, LATER]);
+  assert.ok(Math.abs(page.body.server_now - Date.now()) < 5000);
+  assert.equal((await call('ana', 'GET', `courses/${ids.course}/activities/${quiz}/launch`)).status, 200);
+
+  // Handing in an empty test would finish the run, and so open it.
+  const handIn = { studentId: people.ana.id, answers: {}, questions: [] };
+  for (const [route, body] of [
+    ['submit-test', handIn], ['submit-assignment', handIn],
+    ['submit-group', { studentId: people.ana.id, groupNum: 1, attempt: { canAdvance: true, answers: { '1a': 'x', '1aS': 'complete' } } }],
+  ]) {
+    const early = await call('ana', 'POST', `${at}/${route}`, body);
+    assert.deepEqual([early.status, early.body.opens_at], [403, LATER], route);
+  }
+  await call('ana', 'POST', 'responses/mark-complete', { instanceId: run });
+  assert.equal((await questions()).status, 403);
+
+  // Staff are not kept waiting; the class's test student is.
+  assert.match((await questions('teacher')).body.lines.join(), /Why\?/);
+  assert.match((await call('teacher', 'GET', at)).body.sheet_url, /midterm/);
+  const asStudent = { 'x-view-as-student': String(ids.course) };
+  await set(quiz, { opens_at: iso(LATER), minutes: 30 });
+  const tried = await call('teacher', 'POST', `courses/${ids.course}/activities/${quiz}/try`, null, asStudent);
+  assert.equal(tried.status, 200, 'its page opens too');
+  assert.equal((await call('teacher', 'GET', `activity-instances/${tried.body.instanceId}/preview-doc`, null, asStudent)).status, 403);
+
+  // From the start on, and afterwards, they can be read.
+  const now = new Date(Date.now() - 1000).toISOString().slice(0, 19).replace('T', ' ');
+  await startsAt(now);
+  const started = await questions();
+  assert.equal(started.status, 200);
+  assert.match(started.body.lines.join(), /Why\?/);
+  await startsAt(PAST, { test_reopen_until: LATER });
+  assert.equal((await questions()).status, 200, 'reopened');
+  await startsAt(LATER, { submitted_at: PAST, test_reopen_until: null });
+  assert.equal((await questions()).status, 200, 'handed in');
+  await startsAt(LATER, { submitted_at: null });
+  assert.equal((await questions()).status, 403, 'moved to later');
+});
+
+test('an open test page is told when its start is moved', async () => {
+  const [quiz] = await runs(ids.quiz);
+  const told = [];
+  const before = global.emitInstanceState;
+  global.emitInstanceState = (id, patch) => told.push([id, patch]);
+  try {
+    const moved = await call('teacher', 'POST', `activity-instances/${quiz.id}/test-settings`, { testStartAt: iso(LATER), testDurationMinutes: 25 });
+    assert.equal(moved.status, 200);
+  } finally {
+    global.emitInstanceState = before;
+  }
+  assert.deepEqual(told, [[quiz.id, { test_start_at: LATER, test_duration_minutes: 25, test_reopen_until: null }]]);
 });

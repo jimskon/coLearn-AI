@@ -156,8 +156,12 @@ function closedReason({ hidden, opens_at: opensAt }, { timed = false } = {}) {
   return null;
 }
 
-/** The same for one run. Finished work can always be looked at again. */
-async function runClosedReason(conn, instanceId) {
+/**
+ * The same for one run. Finished work can always be looked at again.
+ * A test's page opens early and waits there for the start. Its questions do
+ * not: anything that gives them out, or takes answers, asks with { questions: true }.
+ */
+async function runClosedReason(conn, instanceId, { questions = false } = {}) {
   const [[run]] = await conn.query(
     `SELECT COALESCE(ci.hidden, ai.hidden, 0) AS hidden, ci.opens_at,
             ai.test_start_at, ai.test_duration_minutes, ai.submitted_at, ai.progress_status
@@ -168,7 +172,9 @@ async function runClosedReason(conn, instanceId) {
   );
   if (!run) return null;
   const finished = !!run.submitted_at || run.progress_status === 'completed';
-  return closedReason({ hidden: Number(run.hidden) === 1, opens_at: finished ? null : run.opens_at }, { timed: isTimed(run) });
+  const timed = isTimed(run);
+  const opensAt = timed ? run.test_start_at : run.opens_at;
+  return closedReason({ hidden: Number(run.hidden) === 1, opens_at: finished ? null : opensAt }, { timed: timed && !questions });
 }
 
 // ---------- routes ----------

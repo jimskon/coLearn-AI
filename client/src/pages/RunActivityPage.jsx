@@ -16,6 +16,7 @@ import {
   shouldHideStudentTestSections,
   shouldSuppressStudentTestFeedbackUi,
 } from './run-activity/testModeUi';
+import { keepAsking, testClock } from './run-activity/testStart';
 import useRunModePolicy from './run-activity/useRunModePolicy';
 import useRunActivityData from './run-activity/useRunActivityData';
 import useRunActivitySync from './run-activity/useRunActivitySync';
@@ -280,6 +281,9 @@ export default function RunActivityPage({
 
   const [activity, setActivity] = useState(null);
   const [refused, setRefused] = useState(null); // why the activity cannot be opened now
+  // The server keeps a test's questions back until it starts.
+  const [questionsLoaded, setQuestionsLoaded] = useState(false);
+  const clockOffsetRef = useRef(0); // the server's time minus this computer's
   const activityMode = activity?.meta?.mode || activity?.mode || 'group';
   const isDemoMode = activityMode === 'demo';
   // Practice runs like a test: submit the whole thing for a grade with
@@ -626,6 +630,8 @@ export default function RunActivityPage({
     canRefreshInstanceMetadata,
     setActivity,
     setRefused,
+    setQuestionsLoaded,
+    clockOffsetRef,
     setActiveStudentId,
     setGroupMembers,
     setExistingAnswers,
@@ -685,6 +691,7 @@ export default function RunActivityPage({
     console.log('[RUN] testWindow:', testWindow);
   }, [testWindow]);
 
+  const waitingForQuestions = isStudent && !!testWindow && !questionsLoaded;
 
   /* useEffect(() => {
      if (!isTestMode || !testWindow) {
@@ -964,6 +971,7 @@ export default function RunActivityPage({
     instanceId,
     user,
     groups,
+    waitingForQuestions,
     canPollActiveStudent,
     canSendHeartbeat,
     progressStatus: activity?.progress_status,
@@ -1128,31 +1136,14 @@ export default function RunActivityPage({
     const { start, end } = testWindow;
 
     const tick = () => {
-      const now = new Date();
-      const isSubmittedNow = !!activity?.submitted_at;   // ✅ not stale
-
-      let lockedBefore = false;
-      let lockedAfter = isSubmittedNow;                  // ✅ DB truth only
-      let remainingSeconds = 0;
-
-      if (!isSubmittedNow) {
-        if (now < start) {
-          lockedBefore = true;
-          remainingSeconds = Math.max(0, Math.floor((start.getTime() - now.getTime()) / 1000));
-        } else {
-          lockedBefore = false;
-          remainingSeconds = Math.max(0, Math.floor((end.getTime() - now.getTime()) / 1000));
-        }
-      } else {
-        lockedBefore = false;
-        remainingSeconds = 0;
-      }
-
-      setTestLockState({ lockedBefore, lockedAfter, remainingSeconds });
-
-      // ✅ derive expiration solely from remainingSeconds + submitted state
-      const expiredNow = !isSubmittedNow && !lockedBefore && remainingSeconds === 0;
-      setTimeExpired(expiredNow);
+      const { expired, ...lockState } = testClock({
+        start,
+        end,
+        submitted: !!activity?.submitted_at, // DB truth only
+        now: Date.now() + clockOffsetRef.current,
+      });
+      setTestLockState(lockState);
+      setTimeExpired(expired);
     };
 
     tick();
@@ -1160,6 +1151,12 @@ export default function RunActivityPage({
     return () => clearInterval(id);
   }, [isTestMode, testWindow, activity?.submitted_at]);
 
+  // The test has started and its questions are not here yet: ask until they are.
+  const mustAskForQuestions = waitingForQuestions && !testLockState.lockedBefore && testLockState.remainingSeconds != null;
+  useEffect(() => {
+    if (!mustAskForQuestions) return undefined;
+    return keepAsking(() => loadActivityRef.current());
+  }, [mustAskForQuestions, instanceId]);
 
   // ✅ Auto-submit exactly once when time expires (test mode only)
   // MUST be top-level (not nested)
@@ -1168,6 +1165,7 @@ export default function RunActivityPage({
     if (!isStudent) return;
     if (!!activity?.submitted_at) return;        // use DB truth
     if (testLockState.lockedBefore) return;
+    if (!questionsLoaded) return; // or an empty test would be handed in
     if (!timeExpired) return;
     if (autoSubmitted) return;
 
@@ -1186,6 +1184,7 @@ export default function RunActivityPage({
     isStudent,
     activity?.submitted_at,
     testLockState.lockedBefore,
+    questionsLoaded,
     timeExpired,
     autoSubmitted,
     instanceId,
@@ -2762,6 +2761,12 @@ export default function RunActivityPage({
             {focusWarning}
           </Alert>
         )}
+        {mustAskForQuestions && (
+          <div className="d-flex align-items-center gap-2 mt-3" role="status">
+            <Spinner animation="border" size="sm" />
+            Loading the questions…
+          </div>
+        )}
         {effectiveViewMode === 'history' ? (
           <RunActivityHistoryView
             historyRows={historyRows}
@@ -2811,7 +2816,7 @@ export default function RunActivityPage({
             allowFreeNavigation={allowFreeNavigation}
             canEditAnswers={canEditAnswers}
             canSubmitGroup={canSubmitGroup}
-            canSubmitTest={canSubmitTest}
+            canSubmitTest={canSubmitTest && !waitingForQuestions && !testLockState.lockedBefore}
             canSubmitAssignment={canSubmitAssignment}
             canRegradeTests={canRegradeTests}
             canSaveInstructorScores={canSaveInstructorScores}

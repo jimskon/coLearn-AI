@@ -11,6 +11,7 @@ export default function RunActivityTestStatusBanner({
   isResettingPractice = false,
   testWindow,
   testLockState,
+  missed = false,
   isStudent,
   submittedAt,
   assignmentDueAt,
@@ -93,7 +94,7 @@ export default function RunActivityTestStatusBanner({
   return (
     <Alert
       variant={
-        lockedAfter
+        lockedAfter || missed
           ? 'secondary'
           : lockedBefore
           ? 'warning'
@@ -124,12 +125,19 @@ export default function RunActivityTestStatusBanner({
       {isStudent &&
         !lockedBefore &&
         !lockedAfter &&
+        !missed &&
         remainingSeconds != null && (
           <div className="small mt-1">
             Time remaining:{' '}
             <strong>{formatRemainingSeconds(remainingSeconds)}</strong>
           </div>
         )}
+
+      {isStudent && missed && (
+        <div className="small mt-1">
+          This test is closed, and you did not take it. Nothing was handed in. If you still need to take it, ask your instructor for another time.
+        </div>
+      )}
 
       {isStudent && lockedAfter && (
         <div className="small mt-1">

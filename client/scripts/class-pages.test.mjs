@@ -76,7 +76,12 @@ test('a score appears only when the server sent one', () => {
 test('times are shown while they matter', () => {
   assert.match(studentCard(act('assignment', { run: { due_at: '2026-12-02 05:00:00' } }), { now }).tags[0].text, /^Due /);
   assert.match(studentCard(act('test', { run: { opens_at: '2026-12-02 05:00:00', minutes: 30 } }), { now }).tags[0].text, /^Opens /);
-  const opened = studentCard(act('test', { run: { opens_at: '2026-12-01 11:00:00', minutes: 30 } }), { now });
+  const closed = (more) => studentCard(act('test', { instance_id: 5, run: { opens_at: '2026-11-29 10:00:00', minutes: 30, ...more } }), { now });
+  assert.match(closed().tags[0].text, /^Closed /);
+  assert.deepEqual([closed().facts, closed().action.label], [[], 'Open']);
+  assert.equal(closed({ reopen_until: '2026-12-31 10:00:00' }).tags.length, 0, 'reopened');
+  assert.equal(closed({ submitted: true }).tags.length, 0, 'handed in');
+  const opened = studentCard(act('test', { run: { opens_at: '2026-12-01 11:00:00', minutes: 90 } }), { now });
   assert.deepEqual(opened.tags, []);
   assert.equal(opened.action.label, 'Start');
 });

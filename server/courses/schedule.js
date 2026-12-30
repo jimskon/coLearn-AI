@@ -27,9 +27,12 @@ class Refused extends Error {
 const isTimed = (run) => !!run.test_start_at && Number(run.test_duration_minutes) > 0;
 const testTime = (startAt, minutes) => `${startAt || ''}|${Number(minutes) || 0}`;
 
-/** Whether an opening date (UTC, as the database gives it) is still to come. */
+/** A time as the database gives it (UTC), in milliseconds. */
+const msOf = (time) => Date.parse(`${time.replace(' ', 'T')}Z`);
+
+/** Whether an opening date is still to come. */
 function notOpenYet(opensAt, now = Date.now()) {
-  return !!opensAt && Date.parse(`${opensAt.replace(' ', 'T')}Z`) > now;
+  return !!opensAt && msOf(opensAt) > now;
 }
 
 /** The value most of the groups have. */
@@ -156,15 +159,25 @@ function closedReason({ hidden, opens_at: opensAt }, { timed = false } = {}) {
   return null;
 }
 
+/** When a timed test ends, in milliseconds. */
+function testEnd(run) {
+  const end = msOf(run.test_start_at) + Number(run.test_duration_minutes) * 60_000;
+  return run.test_reopen_until ? Math.max(end, msOf(run.test_reopen_until)) : end;
+}
+
 /**
  * The same for one run. Finished work can always be looked at again.
  * A test's page opens early and waits there for the start. Its questions do
  * not: anything that gives them out, or takes answers, asks with { questions: true }.
+ * After the end they are only for students who have answers there: their page
+ * hands those in. Anyone else would hand in an empty test.
  */
 async function runClosedReason(conn, instanceId, { questions = false } = {}) {
   const [[run]] = await conn.query(
     `SELECT COALESCE(ci.hidden, ai.hidden, 0) AS hidden, ci.opens_at,
-            ai.test_start_at, ai.test_duration_minutes, ai.submitted_at, ai.progress_status
+            ai.test_start_at, ai.test_duration_minutes, ai.test_reopen_until, ai.submitted_at, ai.progress_status,
+            EXISTS (SELECT 1 FROM response_drafts d WHERE d.activity_instance_id = ai.id)
+              OR EXISTS (SELECT 1 FROM responses r WHERE r.activity_instance_id = ai.id) AS has_answers
        FROM activity_instances ai
        LEFT JOIN course_items ci ON ci.course_id = ai.course_id AND ci.activity_id = ai.activity_id
       WHERE ai.id = ?`,
@@ -174,7 +187,9 @@ async function runClosedReason(conn, instanceId, { questions = false } = {}) {
   const finished = !!run.submitted_at || run.progress_status === 'completed';
   const timed = isTimed(run);
   const opensAt = timed ? run.test_start_at : run.opens_at;
-  return closedReason({ hidden: Number(run.hidden) === 1, opens_at: finished ? null : opensAt }, { timed: timed && !questions });
+  const closed = closedReason({ hidden: Number(run.hidden) === 1, opens_at: finished ? null : opensAt }, { timed: timed && !questions });
+  if (closed || !questions || !timed || finished || Number(run.has_answers) || Date.now() < testEnd(run)) return closed;
+  return { error: 'This test is closed.', closed_at: new Date(testEnd(run)).toISOString() };
 }
 
 // ---------- routes ----------

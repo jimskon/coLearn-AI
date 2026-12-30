@@ -187,7 +187,7 @@ The view refreshes every 10 seconds. If it says recording or observations are no
 
 The **Schedule** tab of a class groups its activities, assignments and quizzes/tests into units ("Week 3", "Lists"), puts them in order, and sets when each one opens, when an assignment is due, and how many minutes a test lasts. All of it can be set before any groups exist; setting up the activity then uses these dates.
 
-- **Opens.** Before this date students see the activity in their list with its opening date, but can't open it; the server refuses (`403`/`409`), also by a direct link. Finished work can always be looked at again. A test opens at its own start time, as before.
+- **Opens.** Before this date students see the activity in their list with its opening date, but can't open it; the server refuses (`403`/`409`), also by a direct link. Finished work can always be looked at again. A test's page opens early and waits for the start; the server sends the questions only then. After the end, a student who has saved answers still has them handed in; one who never took the test sees that it is closed, and nothing is handed in.
 - **Hidden** activities are not listed for students at all.
 - **Dates for one group or student.** Changing the date of a single run on View Groups (extra time) changes only that run. A later change to the class's date reaches every unsubmitted run that still had the class's old date, and leaves the others alone; the Schedule tab shows how many have their own dates.
 - **Deleting a unit** keeps its activities; they move to "Without a unit".

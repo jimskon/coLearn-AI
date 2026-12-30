@@ -283,6 +283,7 @@ export default function RunActivityPage({
   const [refused, setRefused] = useState(null); // why the activity cannot be opened now
   // The server keeps a test's questions back until it starts.
   const [questionsLoaded, setQuestionsLoaded] = useState(false);
+  const [closedAt, setClosedAt] = useState(null); // the end of a test this student never took
   const clockOffsetRef = useRef(0); // the server's time minus this computer's
   const activityMode = activity?.meta?.mode || activity?.mode || 'group';
   const isDemoMode = activityMode === 'demo';
@@ -631,6 +632,7 @@ export default function RunActivityPage({
     setActivity,
     setRefused,
     setQuestionsLoaded,
+    setClosedAt,
     clockOffsetRef,
     setActiveStudentId,
     setGroupMembers,
@@ -692,6 +694,8 @@ export default function RunActivityPage({
   }, [testWindow]);
 
   const waitingForQuestions = isStudent && !!testWindow && !questionsLoaded;
+  // Until the instructor gives the test another time.
+  const missedTest = waitingForQuestions && closedAt === testWindow.end.getTime();
 
   /* useEffect(() => {
      if (!isTestMode || !testWindow) {
@@ -1152,7 +1156,7 @@ export default function RunActivityPage({
   }, [isTestMode, testWindow, activity?.submitted_at]);
 
   // The test has started and its questions are not here yet: ask until they are.
-  const mustAskForQuestions = waitingForQuestions && !testLockState.lockedBefore && testLockState.remainingSeconds != null;
+  const mustAskForQuestions = waitingForQuestions && !missedTest && !testLockState.lockedBefore && testLockState.remainingSeconds != null;
   useEffect(() => {
     if (!mustAskForQuestions) return undefined;
     return keepAsking(() => loadActivityRef.current());
@@ -1201,6 +1205,7 @@ export default function RunActivityPage({
       !!instanceId &&
       !activity?.submitted_at &&
       !testLockState.lockedBefore &&
+      questionsLoaded &&
       (!activity?.has_access_code || codeVerified);
 
     if (!canMonitor) return undefined;
@@ -1258,6 +1263,7 @@ export default function RunActivityPage({
     activity?.test_focus_enforcement,
     activity?.has_access_code,
     testLockState.lockedBefore,
+    questionsLoaded,
     codeVerified,
   ]);
 
@@ -2678,6 +2684,7 @@ export default function RunActivityPage({
           onPracticeReset={handlePracticeReset}
           isResettingPractice={isResettingPractice}
           testWindow={testWindow}
+          missed={missedTest}
           testLockState={testLockState}
           isStudent={isStudent}
           submittedAt={activity?.submitted_at}
@@ -2885,7 +2892,7 @@ export default function RunActivityPage({
       <RunActivityFloatingTimer
         isTestMode={isTestMode}
         isStudent={isStudent}
-        testWindow={testWindow}
+        testWindow={missedTest ? null : testWindow}
         testLockState={testLockState}
         submittedAt={activity?.submitted_at}
         formatRemainingSeconds={formatRemainingSeconds}

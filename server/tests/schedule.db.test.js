@@ -308,6 +308,18 @@ test('a test\'s questions stay on the server until it starts', async () => {
   const started = await questions();
   assert.equal(started.status, 200);
   assert.match(started.body.lines.join(), /Why\?/);
+
+  // After the end, only for a student who has answers there to hand in.
+  const start = '2026-01-05 10:00:00';
+  await startsAt(start);
+  const closed = await questions();
+  assert.deepEqual([closed.status, closed.body.closed_at, 'lines' in closed.body], [403, '2026-01-05T10:30:00.000Z', false]);
+  assert.equal((await questions('teacher')).status, 200);
+  assert.equal((await call('ana', 'GET', at)).status, 200, 'its page says so');
+  await db.query("INSERT INTO response_drafts (activity_instance_id, question_id, response, answered_by_user_id) VALUES (?, '1a', 'x', ?)", [run, people.ana.id]);
+  assert.equal((await questions()).status, 200, 'answers to hand in');
+  await db.query('DELETE FROM response_drafts WHERE activity_instance_id = ?', [run]);
+
   await startsAt(PAST, { test_reopen_until: LATER });
   assert.equal((await questions()).status, 200, 'reopened');
   await startsAt(LATER, { submitted_at: PAST, test_reopen_until: null });

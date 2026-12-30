@@ -27,6 +27,7 @@ export default function useRunActivityData({
   setActivity,
   setRefused,
   setQuestionsLoaded,
+  setClosedAt,
   clockOffsetRef,
   setActiveStudentId,
   setGroupMembers,
@@ -306,10 +307,17 @@ export default function useRunActivityData({
           `${API_BASE_URL}/api/activity-instances/${instanceId}/preview-doc`, { credentials: 'include' }
         );
         // A test that has not started: the page waits, and asks again at the start.
-        if (docRes.status === 403 && (await docRes.json().catch(() => null))?.opens_at) {
+        const refusal = docRes.status === 403 ? await docRes.json().catch(() => null) : null;
+        if (refusal?.opens_at) {
           setQuestionsLoaded(false);
           setGroups([]);
           setPreamble([]);
+          return;
+        }
+        // It ended without this student. A page that has the questions keeps
+        // them, and hands in what is on it.
+        if (refusal?.closed_at) {
+          setClosedAt(Date.parse(refusal.closed_at));
           return;
         }
         if (!docRes.ok) throw new Error(`instance preview failed ${docRes.status}`);
@@ -510,6 +518,7 @@ export default function useRunActivityData({
     canRefreshInstanceMetadata,
     setActivity,
     setQuestionsLoaded,
+    setClosedAt,
     clockOffsetRef,
     setActiveStudentId,
     setGroupMembers,

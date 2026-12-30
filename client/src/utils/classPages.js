@@ -92,6 +92,15 @@ function timeTags(kind, { opens_at: opensAt, due_at: dueAt }, now) {
   return tags;
 }
 
+/** When a test the student has not handed in ended, or null while it can be taken. */
+function testClosedAt(run, now) {
+  const start = run?.opens_at && run.minutes > 0 ? parseUtcDbDatetime(run.opens_at) : null;
+  if (!start) return null;
+  const reopened = run.reopen_until ? parseUtcDbDatetime(run.reopen_until) : null;
+  const end = new Date(Math.max(start.getTime() + run.minutes * 60_000, reopened?.getTime() || 0));
+  return end <= now ? end : null;
+}
+
 /** One activity as its student sees it. */
 export function studentCard(activity, { demoClass = false, now = new Date() } = {}) {
   const kind = kindOf(activity);
@@ -103,13 +112,15 @@ export function studentCard(activity, { demoClass = false, now = new Date() } = 
   // A test's page can be opened early: it waits there for the start.
   const waiting = !done && kind !== 'test' && !!activity.opens_at && !isPast(activity.opens_at, now);
 
+  const closedAt = kind === 'test' && !done ? testClosedAt(run, now) : null;
+
   const facts = [];
   if (kind === 'group' && run) {
     if (run.members > 1) facts.push(`Group ${run.group_number}`);
     if (run.members > 1 && run.role) facts.push(`your role: ${ROLE_NAMES[run.role] || capital(run.role)}`);
     if (!done && run.total_groups > 0) facts.push(`${run.completed_groups} of ${run.total_groups} parts done`);
   }
-  if (kind === 'test' && run?.minutes && !done) facts.push(`${run.minutes} minutes`);
+  if (kind === 'test' && run?.minutes && !done && !closedAt) facts.push(`${run.minutes} minutes`);
   if (kind === 'practice' && !done) facts.push('Feedback right away; does not count');
   if (open) facts.push('Not graded');
 
@@ -126,7 +137,7 @@ export function studentCard(activity, { demoClass = false, now = new Date() } = 
   if (open) action = { label: 'Open', how: 'demo' };
   else if (joinDemo) action = { label: 'Join a group', how: 'join' };
   else if (activity.instance_id) {
-    const label = done ? 'Review' : activity.student_status === 'in_progress' ? 'Continue' : 'Start';
+    const label = done ? 'Review' : closedAt ? 'Open' : activity.student_status === 'in_progress' ? 'Continue' : 'Start';
     action = { label, how: 'run' };
   }
   // The test student gets its own run when it opens one (view as student).
@@ -138,7 +149,7 @@ export function studentCard(activity, { demoClass = false, now = new Date() } = 
   return {
     kind,
     done,
-    tags: done ? [] : timeTags(kind, { opens_at: activity.opens_at || run?.opens_at, due_at: run?.due_at }, now),
+    tags: done ? [] : closedAt ? [{ text: `Closed ${formatWhen(closedAt, now)}`, tone: 'plain' }] : timeTags(kind, { opens_at: activity.opens_at || run?.opens_at, due_at: run?.due_at }, now),
     facts,
     outcome,
     progress: kind === 'group' && !done && run?.total_groups > 0

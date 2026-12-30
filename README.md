@@ -99,7 +99,8 @@ coLearn-AI reconstructs research measures (participation, AI gating, revision, t
 ### Who can use it
 
 - **Root:** all courses.
-- **Instructors and creators:** the courses they teach and the courses of classes they created.
+- **Instructors and creators:** the courses they teach, also as a co-instructor, and the courses of classes they created.
+- **Teaching assistants** do not see it.
 - Students never see it.
 
 ### Requirements
@@ -180,6 +181,29 @@ Use the **Classic | Observation** switch at the top of View Groups (remembered p
 **Observation tags.** Each group card has eight buttons for what you see: **Talk** (discussing), **Code** (all coding; only when the current question group has code), **Watch** (one drives, others watch), **Quiet** (silent, on task), **Help** (asking for help), **Frust** (frustrated), **Off** (off topic), **?** (can't tell). A tag is saved at once, shows as a small square above the strip, and can be undone for 10 seconds. The round **i** button next to a group's timer badge opens a key to the strip colors and the tags, with the cues for each tag.
 
 The view refreshes every 10 seconds. If it says recording or observations are not set up, migration `025` or `026` has not been run on that server.
+
+---
+
+## Co-instructors and teaching assistants
+
+The class's instructor adds people who help on the **People** tab, by the email of their account, and can change their role or remove them there. The role counts in that class only: the same person can be a student in another class, and a student's account can be a TA.
+
+| | Co-instructor | Teaching assistant |
+|---|---|---|
+| Run activities live, move the turn, place late students in a group | yes | yes |
+| See all work and results, grade, mark as reviewed | yes | yes |
+| View as student, preview activities | yes | yes |
+| Set up activities, change the schedule, hide activities, reopen tests, choose the AI model | yes | no |
+| Clear or delete a group's or student's work | yes | no |
+| Change the class's details and its students | yes | no |
+| Research statistics, Summary and Observation view | with an instructor's account | no |
+| Delete the class, change its teaching staff | no | no |
+
+- Someone who has work in the class as a student cannot also help teach it. Whoever only joined it stops being one of its students.
+- An instructor's account that joins with the class code can still run the class, as before. It is listed on the People tab, where the instructor can give it a role or remove it.
+- Editing the library's activities still depends on the account's own role.
+
+The roles are in `course_staff` (migration `033`, `server/courses/staff.js`); what they may do is decided in `server/middleware/access.js`. Run the migration before restarting the server: every access check reads this table.
 
 ---
 

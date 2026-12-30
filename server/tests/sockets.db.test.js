@@ -201,6 +201,24 @@ test('group members and the instructor get live updates, under the sender\'s own
   assert.deepEqual(rows.map((r) => r.user_id), [w.member.id], 'typing is recorded for the real sender');
 });
 
+test('a TA of the class gets live updates until they are removed', async () => {
+  const ta = await user('student');
+  const [[{ course_id: courseId }]] = await db.query('SELECT course_id FROM activity_instances WHERE id = ?', [w.run]);
+  await db.query("INSERT INTO course_staff (course_id, user_id, role) VALUES (?, ?, 'ta')", [courseId, ta.id]);
+  const member = await signedIn(w.member, w.run);
+  const watcher = await signedIn(ta, w.run);
+  assert.deepEqual(await join(watcher, w.otherRun), { ok: false, code: 'forbidden' });
+  const typed = once(watcher, 'response:update');
+  member.emit('response:update', { instanceId: w.run, responseKey: '1a', value: 'typed' });
+  assert.equal((await typed).value, 'typed');
+
+  global.endLiveAccess(w.run, ta.id); // what removing them does (courses/staff.js)
+  const before = watcher.received.length;
+  member.emit('response:update', { instanceId: w.run, responseKey: '1a', value: 'private' });
+  await pause();
+  assert.equal(watcher.received.length, before);
+});
+
 test('people outside the group cannot join, listen, or send', async () => {
   const member = await signedIn(w.member, w.run);
   for (const outsider of [w.outsider, w.otherTeacher, w.guest]) {

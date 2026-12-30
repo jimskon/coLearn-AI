@@ -289,8 +289,13 @@ async function main() {
     const { up } = require('../../migrations/031_2026-12-28_add_activity_versions');
     await up(connection);
 
-    // View as student, and the class's schedule, which every list of a class's work reads.
-    for (const file of ['030_2026-12-26_add_test_students.sql', '032_2026-12-29_add_class_schedule.sql']) {
+    // View as student, the class's schedule, which every list of a class's work
+    // reads, and who helps teach it, which every access check reads.
+    for (const file of [
+      '030_2026-12-26_add_test_students.sql',
+      '032_2026-12-29_add_class_schedule.sql',
+      '033_2026-12-30_add_course_staff.sql',
+    ]) {
       await connection.query(fs.readFileSync(path.join(__dirname, '../../migrations', file), 'utf8'));
     }
 

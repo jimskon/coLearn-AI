@@ -159,8 +159,22 @@ export function studentCard(activity, { demoClass = false, now = new Date() } = 
   };
 }
 
-/** One activity as the instructor sees it. `to` is the page the main button opens. */
-export function staffCard(activity, courseId, { now = new Date() } = {}) {
+/** What a person can be in a class (my_role). */
+export const ROLE_LABELS = {
+  instructor: 'Instructor',
+  'co-instructor': 'Co-instructor',
+  ta: 'Teaching assistant',
+  student: 'Student',
+};
+
+/** Whether the user teaches this class or helps teach it. */
+export const runsClass = (course) => Boolean(course) && course.my_role !== 'student';
+
+/**
+ * One activity as the instructor sees it. `to` is the page the main button opens.
+ * A TA (`canManage` false) has no main button until the activity is set up.
+ */
+export function staffCard(activity, courseId, { now = new Date(), canManage = true } = {}) {
   const kind = kindOf(activity);
   const c = activity.counts;
   const open = kind === 'demo';
@@ -192,6 +206,7 @@ export function staffCard(activity, courseId, { now = new Date() } = {}) {
   } else if (!c) main = { label: 'Set up', to: groupsPage };
   else if (kind === 'group') main = { label: 'Run live', to: groupsPage };
   else main = { label: c.to_review ? `Review ${c.to_review}` : 'View work', to: groupsPage };
+  if (!canManage && !ready && !open) main = null;
 
   return { kind, ready, open, tags: timeTags(kind, activity, now), facts, main, toReview: c?.to_review || 0 };
 }

@@ -3,7 +3,7 @@ import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { Alert, Spinner } from 'react-bootstrap';
 import { useUser } from '../../context/UserContext';
 import { API_BASE_URL } from '../../config';
-import { rememberClass, WORK_TABS } from '../../utils/classPages';
+import { rememberClass, runsClass, WORK_TABS } from '../../utils/classPages';
 import { parseUtcDbDatetime } from '../../utils/time';
 import ManageCourseStudentsPage from '../ManageCourseStudentsPage';
 import ManageCourseProgressPage from '../ManageCourseProgressPage';
@@ -26,6 +26,7 @@ const STAFF_TABS = [
   { id: 'results', label: 'Results' },
   { id: 'settings', label: 'Settings' },
 ];
+const MANAGER_TABS = ['schedule', 'settings']; // not for TAs
 const RESULTS = [
   { id: 'groups', label: 'Group activities', Page: ManageCourseProgressPage },
   { id: 'tests', label: 'Quiz/Test', Page: ManageCourseTestsPage },
@@ -131,10 +132,10 @@ export default function ClassPage() {
 
   const current = data && String(data.course.id) === String(courseId) ? data : null;
   const course = current?.course;
-  const staff = course?.my_role === 'instructor';
+  const staff = runsClass(course);
   const toReview = staff ? course.to_review : 0;
   const tabs = !course ? [] : staff
-    ? STAFF_TABS.map((t) => (t.id === 'results' && toReview ? { ...t, badge: toReview } : t))
+    ? STAFF_TABS.filter((t) => course.can_manage || !MANAGER_TABS.includes(t.id)).map((t) => (t.id === 'results' && toReview ? { ...t, badge: toReview } : t))
     : STUDENT_TABS;
   const tab = tabs.some((t) => t.id === tabParam) ? tabParam : 'activities';
   const canAuthor = ['root', 'creator'].includes(user?.role) && !user?.demo_mode;

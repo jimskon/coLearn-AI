@@ -3,6 +3,7 @@ const bcrypt = require("bcrypt");
 const db = require("../db");
 const { openTestRun } = require('./testStudent');
 const { runClosedReason } = require('./schedule');
+const { mayEditCourse, myPart, staffRole } = require('./staff');
 const { inferActivityTypeFromActivity, inferAuthoredModeFromActivity, inferTypesForList, openToStudents } = require('../utils/activityType');
 const { ensureDemoModeSchema } = require('../utils/demoModeSchema');
 const { ensureEndedAtSchema } = require('../utils/instanceEnded');
@@ -36,16 +37,17 @@ async function getAllCourses(req, res) {
       LEFT JOIN pogil_classes pc ON c.class_id = pc.id
       LEFT JOIN users u ON c.instructor_id = u.id
       LEFT JOIN course_enrollments ce ON c.id = ce.course_id
+      LEFT JOIN course_staff cs ON c.id = cs.course_id AND cs.user_id = ?
     `;
 
     let whereClause = '';
-    let params = [];
+    let params = [userId];
 
     if (role !== 'root') {
       whereClause = `
-        WHERE c.instructor_id = ? OR ce.student_id = ?
+        WHERE c.instructor_id = ? OR ce.student_id = ? OR cs.user_id IS NOT NULL
       `;
-      params = [userId, userId];
+      params = [userId, userId, userId];
     }
 
     const [courses] = await db.query(`${coursesQuery} ${whereClause} ORDER BY year DESC, semester ASC`, params);
@@ -154,9 +156,7 @@ async function updateCourse(req, res) {
     const [rows] = await db.query("SELECT instructor_id FROM courses WHERE id = ?", [courseId]);
     if (!rows.length) return res.status(404).json({ error: "Instance not found" });
 
-    const isOwner = user.id === rows[0].instructor_id;
-    const isAdmin = user.role === "root" || user.role === "creator";
-    if (!isOwner && !isAdmin) return res.status(403).json({ error: "Unauthorized" });
+    if (!(await mayEditCourse(user, { id: courseId, ...rows[0] }))) return res.status(403).json({ error: "Unauthorized" });
 
     await db.query(
       `UPDATE courses SET name = ?, code = ?, section = ?, semester = ?, year = ? WHERE id = ?`,
@@ -502,12 +502,13 @@ async function resolveStudentActivityLaunch(req, res) {
       return res.status(404).json({ error: 'This activity is not available in this course.' });
     }
 
-    if (user.role !== 'student') {
+    const helps = user.testCourseId ? null : await staffRole(courseId, user.id);
+    if (user.role !== 'student' || helps) {
       // Mirror the same routing logic CourseActivitiesPage uses for instructors:
       // tests → test-setup, groups → view-groups
       const isTest = (await inferActivityTypeFromActivity(courseActivity)) === 'test';
       const destination = isTest
-        ? `/test-setup/${courseId}/${activityId}`
+        ? `/${helps === 'ta' ? 'view-tests' : 'test-setup'}/${courseId}/${activityId}`
         : `/view-groups/${courseId}/${activityId}`;
       return res.json({
         destination,
@@ -619,6 +620,10 @@ async function enrollByCode(req, res) {
       return res.status(400).json({ error: "Already joined this instance" });
     }
 
+    if (await staffRole(course.id, userId)) {
+      return res.status(400).json({ error: "You help teach this class already. It is in your list of classes." });
+    }
+
     // Enroll the user
     await db.query(
       `INSERT INTO course_enrollments (student_id, course_id) VALUES (?, ?)`,
@@ -674,9 +679,7 @@ async function addStudentsToCourse(req, res) {
   const [courseRows] = await db.query(`SELECT instructor_id FROM courses WHERE id = ?`, [courseId]);
   if (!courseRows.length) return res.status(404).json({ error: "Instance not found" });
 
-  const isOwner = user.id === courseRows[0].instructor_id;
-  const isAdmin = user.role === 'root' || user.role === 'creator';
-  if (!isOwner && !isAdmin) return res.status(403).json({ error: "Unauthorized" });
+  if (!(await mayEditCourse(user, { id: courseId, ...courseRows[0] }))) return res.status(403).json({ error: "Unauthorized" });
 
   const input = Array.isArray(req.body?.students) ? req.body.students : [];
   if (input.length === 0) return res.status(400).json({ error: "No students provided" });
@@ -719,6 +722,11 @@ async function addStudentsToCourse(req, res) {
         created = true;
       }
 
+      if (!created && (await staffRole(courseId, studentId))) {
+        results.push({ name, email, status: 'staff', error: 'Helps teach this class' });
+        continue;
+      }
+
       const [enr] = await db.query(
         `INSERT IGNORE INTO course_enrollments (student_id, course_id) VALUES (?, ?)`,
         [studentId, courseId]
@@ -754,10 +762,7 @@ async function unenrollStudentFromCourse(req, res) {
   }
 
   const course = result[0];
-  const isOwner = user.id === course.instructor_id;
-  const isAdmin = user.role === 'root' || user.role === 'creator';
-
-  if (!isOwner && !isAdmin) {
+  if (!(await mayEditCourse(user, { id: courseId, ...course }))) {
     return res.status(403).json({ error: "Unauthorized" });
   }
 
@@ -789,7 +794,7 @@ async function getCourseInfo(req, res) {
       return res.status(404).json({ error: "Instance not found" });
     }
 
-    res.json(rows[0]);
+    res.json({ ...rows[0], ...(await myPart(req.user, rows[0])) });
   } catch (err) {
     console.error("❌ Error fetching course info:", err);
     res.status(500).json({ error: "Failed to get instance info" });

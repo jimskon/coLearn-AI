@@ -4,6 +4,7 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { Alert, Table, Button, Container, Form, Row, Col, Card } from 'react-bootstrap';
 import { API_BASE_URL } from '../config';
 import { useUser } from '../context/UserContext';
+import TeachingStaff from './classes/TeachingStaff';
 
 const CSV_EXAMPLE = `name,email,password
 Jane Smith,jsmith@example.edu,Blue-Kite-42
@@ -73,6 +74,7 @@ const STATUS_LABELS = {
     already_enrolled: 'Already enrolled',
     invalid: 'Invalid',
     duplicate: 'Duplicate in file',
+    staff: 'Helps teach this class',
 };
 
 export default function ManageCourseStudentsPage({ embedded = false }) {
@@ -103,7 +105,7 @@ export default function ManageCourseStudentsPage({ embedded = false }) {
     const loadStudents = () =>
         fetch(`${API_BASE_URL}/api/courses/${courseId}/students`, { credentials: 'include' })
             .then((res) => res.json())
-            .then((data) => setStudents(Array.isArray(data) ? data : []))
+            .then((data) => setStudents(Array.isArray(data) ? data.filter((s) => s.role === 'student') : [])) // instructors: TeachingStaff
             .catch(err => console.error("Failed to load students:", err));
 
     useEffect(() => { loadStudents(); }, [courseId]);
@@ -191,11 +193,12 @@ export default function ManageCourseStudentsPage({ embedded = false }) {
 
     if (!user || !courseInfo) return <Container className="mt-4">Loading...</Container>;
 
-    const canEdit = user.role === 'root' || user.role === 'creator' || user.id === courseInfo.instructor_id;
+    const canEdit = Boolean(courseInfo.can_edit);
     const editDisabled = isDemoInstructor || busy;
 
     return (
         <Container className="mt-4">
+            <TeachingStaff courseId={courseId} onChanged={loadStudents} />
             <h3>Students in {courseInfo?.name || "..."}</h3>
             {isDemoInstructor ? (
               <Alert variant="info" className="mb-3">
@@ -205,7 +208,7 @@ export default function ManageCourseStudentsPage({ embedded = false }) {
             <Table striped bordered hover>
                 <thead>
                     <tr>
-                        <th>Name</th><th>Email</th><th>Role</th>
+                        <th>Name</th><th>Email</th>
                         {canEdit && <th>Actions</th>}
                     </tr>
                 </thead>
@@ -214,7 +217,6 @@ export default function ManageCourseStudentsPage({ embedded = false }) {
                         <tr key={s.id}>
                             <td>{s.name}</td>
                             <td>{s.email}</td>
-                            <td>{s.role}</td>
                             {canEdit && (
                                 <td>
                                     <Button
@@ -231,7 +233,7 @@ export default function ManageCourseStudentsPage({ embedded = false }) {
                         </tr>
                     ))}
                     {students.length === 0 && (
-                        <tr><td colSpan={canEdit ? 4 : 3} className="text-muted">No students yet.</td></tr>
+                        <tr><td colSpan={canEdit ? 3 : 2} className="text-muted">No students yet.</td></tr>
                     )}
                 </tbody>
             </Table>

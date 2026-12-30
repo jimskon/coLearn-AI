@@ -162,6 +162,18 @@ router.get('/:id', async (req, res) => {
         [req.user.id, userId]
       );
       if (mate) return res.json(mate);
+      // Or someone in a class they help teach.
+      const [[student]] = await db.query(
+        `SELECT u.id, u.name
+           FROM course_staff cs
+           JOIN activity_instances ai ON ai.course_id = cs.course_id
+           JOIN group_members gm ON gm.activity_instance_id = ai.id
+           JOIN users u ON u.id = gm.student_id
+          WHERE cs.user_id = ? AND gm.student_id = ?
+          LIMIT 1`,
+        [req.user.id, userId]
+      );
+      if (student) return res.json(student);
       return res.status(403).json({ error: 'You do not have access to this.' });
     }
 

@@ -7,6 +7,7 @@ import 'prismjs/themes/prism.css';
 import 'prismjs/components/prism-python';
 import { parseSheetToBlocks, renderBlocks } from '../utils/parseSheet';
 import { API_BASE_URL } from '../config';
+import { useUser } from '../context/UserContext';
 import activityGrammar from '../../../shared/activityGrammar.cjs';
 import useRuntimeFeatures from '../hooks/useRuntimeFeatures';
 import { createInfoBubbleSession } from '../utils/infoBubbleSession';
@@ -52,6 +53,7 @@ export default function ActivityPreview() {
   const [sourceLines, setSourceLines] = useState([]);
   const [fileContents, setFileContents] = useState({});
   const [skulptLoaded, setSkulptLoaded] = useState(false);
+  const canSandbox = useUser().user?.role !== 'student'; // someone who helps teach may only read
   const [sandboxBusy, setSandboxBusy] = useState(false);
   const [sandboxError, setSandboxError] = useState('');
   const infoBubbleSessionRef = useRef(createInfoBubbleSession());
@@ -295,13 +297,13 @@ export default function ActivityPreview() {
       <div className="d-flex justify-content-between align-items-center mt-2 mb-2">
         <h2 className="mb-0">Preview: {activity?.title}</h2>
         <div className="d-flex gap-2">
-          <Button
+          {canSandbox && <Button
             variant="outline-primary"
             onClick={openSandbox}
             disabled={!activity || sandboxBusy}
           >
             {sandboxBusy ? 'Opening...' : 'Sandbox'}
-          </Button>
+          </Button>}
           <Button
             variant="secondary"
             onClick={() => {

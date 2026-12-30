@@ -4,25 +4,25 @@ const router = express.Router();
 const controller = require('./controller');
 const requireAuth = require('../middleware/requireAuth');
 const {
-  requireCourseManager,
+  requireCourseStaff,
   requireGroupJoin,
-  requireRunManager,
+  requireRunStaff,
   requireRunMember,
 } = require('../middleware/access');
 
 router.use(requireAuth);
-const manager = requireCourseManager();
+const staff = requireCourseStaff();
 
 // Existing route: get one group by activity instance
 router.get('/instance/:id', requireRunMember, controller.getGroupsByInstance);
 
 // New live-edit routes
-router.get('/:activityId/:courseId/available-students', manager, controller.getAvailableStudents);
-router.get('/:activityId/:courseId/active-students', manager, controller.getActiveStudentsInActivity);
+router.get('/:activityId/:courseId/available-students', staff, controller.getAvailableStudents);
+router.get('/:activityId/:courseId/active-students', staff, controller.getActiveStudentsInActivity);
 router.post('/:activityId/:courseId/smart-add', requireGroupJoin, controller.smartAddStudent);
-router.post('/:activityId/:courseId/add-solo', manager, controller.addSoloStudent);
+router.post('/:activityId/:courseId/add-solo', staff, controller.addSoloStudent);
 
-router.post('/:instanceId/add-member', requireRunManager, controller.addMemberToInstance);
-router.delete('/:activityInstanceId/remove/:studentId', requireRunManager, controller.removeStudentFromGroup);
+router.post('/:instanceId/add-member', requireRunStaff, controller.addMemberToInstance);
+router.delete('/:activityInstanceId/remove/:studentId', requireRunStaff, controller.removeStudentFromGroup);
 
 module.exports = router;

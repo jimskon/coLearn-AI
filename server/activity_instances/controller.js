@@ -3873,8 +3873,8 @@ async function reopenEndedInstance(req, res) {
       [instanceId]
     );
     if (!inst) return res.status(404).json({ error: 'Activity instance not found' });
-    const allowed = await filterAccessibleCourses(db, req.user, [inst.courseId]);
-    if (!allowed.length) return res.status(403).json({ error: 'No access to this course' });
+    const allowed = req.user.course_role || (await filterAccessibleCourses(db, req.user, [inst.courseId])).length;
+    if (!allowed) return res.status(403).json({ error: 'No access to this course' });
     if (!inst.ended_at) return res.json({ ok: true, reopened: false });
 
     // Record the reopen before clearing ended_at: the auto-end timer reads

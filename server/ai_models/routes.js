@@ -6,7 +6,7 @@
 const express = require('express');
 const db = require('../db');
 const requireAuth = require('../middleware/requireAuth');
-const { requireCourseManager, isDemoGuest, readId } = require('../middleware/access');
+const { requireCourseManager, requireCourseStaff, isDemoGuest, readId } = require('../middleware/access');
 const { getAiModels } = require('../utils/runtimeFeatures');
 const { recordAuditEvent } = require('../utils/auditLogger');
 const { chosenModel, saveChosenModel, activityUsage, budgetStatus, describeModel } = require('../ai/usage');
@@ -27,7 +27,7 @@ async function describe(req, courseId, activityId) {
     defaultModel: models.feedback,
     gradingModel: describeModel(models.grading),
     choices: models.choices.map(describeModel),
-    canChange: !demo && models.choices.length > 1,
+    canChange: !demo && req.user.course_role !== 'ta' && models.choices.length > 1,
     usage,
     // The whole server's use this month is not for visitors to a demo.
     month: demo ? null : {
@@ -38,7 +38,7 @@ async function describe(req, courseId, activityId) {
   };
 }
 
-router.get('/:courseId/:activityId', requireCourseManager(), async (req, res) => {
+router.get('/:courseId/:activityId', requireCourseStaff(), async (req, res) => {
   const courseId = readId(req.params.courseId);
   const activityId = readId(req.params.activityId);
   if (!courseId || !activityId) return res.status(400).json({ error: 'Invalid id.' });

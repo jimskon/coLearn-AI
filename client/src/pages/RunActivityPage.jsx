@@ -6,7 +6,7 @@ import Prism from 'prismjs';
 import 'prismjs/themes/prism.css';
 import 'prismjs/components/prism-python';
 
-import { useUser } from '../context/UserContext';
+import useRunViewer from '../hooks/useRunViewer';
 import { API_BASE_URL } from '../config';
 import { isSurveyMultipleChoice } from '../utils/multipleChoice';
 import { renderBlocks, questionKey } from '../utils/parseSheet';
@@ -208,7 +208,8 @@ function stripHtml(s = '') {
     .replace(/<\/?[A-Za-z][A-Za-z0-9-]*(\s[^<>]*?)?>/g, '');
 }
 
-export default function RunActivityPage({
+function RunActivity({
+  user,
   setRoleLabel,
   setStatusText,
   groupMembers,
@@ -217,7 +218,6 @@ export default function RunActivityPage({
   setActiveStudentId,
 }) {
   const [viewMode, setViewMode] = useState('latest');
-  const { user, loading } = useUser();
 
   const canViewHistory =
     user?.role === 'root' ||
@@ -1330,14 +1330,6 @@ export default function RunActivityPage({
       console.error('Failed to load response history', err);
       setHistoryRows([]);
     }
-  }
-
-  if (loading) {
-    return (
-      <Container className="mt-4">
-        <Spinner animation="border" />
-      </Container>
-    );
   }
 
   if (!user) {
@@ -2904,4 +2896,12 @@ export default function RunActivityPage({
 
     </>
   );
+}
+
+/** An activity, to work on or to watch: which one depends on the user's part in its class. */
+export default function RunActivityPage(props) {
+  const { instanceId } = useParams();
+  const { user, loading } = useRunViewer(instanceId);
+  if (loading) return <Container className="mt-4"><Spinner animation="border" role="status" aria-label="Loading the activity" /></Container>;
+  return <RunActivity {...props} user={user} />;
 }

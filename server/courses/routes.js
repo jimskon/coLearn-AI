@@ -4,11 +4,13 @@ const controller = require("./controller");
 const overview = require("./overview");
 const testStudent = require("./testStudent");
 const schedule = require("./schedule");
+const staffing = require("./staff");
 const requireAuth = require("../middleware/requireAuth");
 const {
   requireRealStaff,
   requireSelf,
   requireCourseManager,
+  requireCourseStaff,
   requireCourseMember,
 } = require("../middleware/access");
 
@@ -17,6 +19,7 @@ const {
 router.use(requireAuth);
 
 const manager = requireCourseManager();
+const staff = requireCourseStaff();
 const member = requireCourseMember();
 
 // 🔹 User-specific enrollments MUST come before generic "/:courseId/..." routes
@@ -58,40 +61,46 @@ router.delete("/:courseId/test-work", member, testStudent.clearTestWork);
 router.get("/:courseId/activities", member, controller.getCourseActivities);
 
 // 🔹 NEW: Get test results for a course
-router.get("/:courseId/test-results", manager, controller.getCourseTestResults);
+router.get("/:courseId/test-results", staff, controller.getCourseTestResults);
 
 // 🔹 NEW: Get HW/assignment results for a course
-router.get("/:courseId/hw-results", manager, controller.getCourseHWResults);
+router.get("/:courseId/hw-results", staff, controller.getCourseHWResults);
 
 // Get students for a course
-router.get("/:courseId/students", manager, controller.getStudentsForCourse);
+router.get("/:courseId/students", staff, controller.getStudentsForCourse);
 
 // Add students (single or bulk) by name/email
-router.post("/:courseId/students", requireRealStaff, manager, controller.addStudentsToCourse);
+router.post("/:courseId/students", manager, requireRealStaff, controller.addStudentsToCourse);
+
+// Who teaches the class, and who helps
+router.get("/:courseId/staff", staff, staffing.listStaff);
+router.post("/:courseId/staff", manager, requireRealStaff, staffing.addStaff);
+router.put("/:courseId/staff/:userId", manager, requireRealStaff, staffing.changeStaff);
+router.delete("/:courseId/staff/:userId", manager, requireRealStaff, staffing.removeStaff);
 
 // Get course info (used in ManageCourseStudentsPage)
 router.get("/:courseId/info", member, controller.getCourseInfo);
 
 // Get course progress (used in ManageCoursesPage) — regular activities only
-router.get("/:courseId/progress", manager, controller.getCourseProgress);
+router.get("/:courseId/progress", staff, controller.getCourseProgress);
 
 // Unenroll a student from a course
-router.delete("/:courseId/unenroll/:studentId", requireRealStaff, manager, controller.unenrollStudentFromCourse);
+router.delete("/:courseId/unenroll/:studentId", manager, requireRealStaff, controller.unenrollStudentFromCourse);
 
 // Edit a course (not its instructor or class)
-router.put("/:id", requireRealStaff, controller.updateCourse);
+router.put("/:id", manager, requireRealStaff, controller.updateCourse);
 
 // Delete a course
 router.delete("/:id", requireRealStaff, controller.deleteCourse);
 
 // The class's schedule: units, order, visibility, dates and time limits
 router.put("/:courseId/activities/:activityId/hidden", manager, schedule.setHidden);
-router.get("/:courseId/activities/:activityId/settings", manager, schedule.getItem);
-router.put("/:courseId/activities/:activityId/settings", requireRealStaff, manager, schedule.updateItem);
-router.put("/:courseId/item-order", requireRealStaff, manager, schedule.orderItems);
-router.post("/:courseId/units", requireRealStaff, manager, schedule.addUnit);
-router.put("/:courseId/units", requireRealStaff, manager, schedule.orderUnits);
-router.put("/:courseId/units/:unitId", requireRealStaff, manager, schedule.renameUnit);
-router.delete("/:courseId/units/:unitId", requireRealStaff, manager, schedule.deleteUnit);
+router.get("/:courseId/activities/:activityId/settings", staff, schedule.getItem);
+router.put("/:courseId/activities/:activityId/settings", manager, requireRealStaff, schedule.updateItem);
+router.put("/:courseId/item-order", manager, requireRealStaff, schedule.orderItems);
+router.post("/:courseId/units", manager, requireRealStaff, schedule.addUnit);
+router.put("/:courseId/units", manager, requireRealStaff, schedule.orderUnits);
+router.put("/:courseId/units/:unitId", manager, requireRealStaff, schedule.renameUnit);
+router.delete("/:courseId/units/:unitId", manager, requireRealStaff, schedule.deleteUnit);
 
 module.exports = router;

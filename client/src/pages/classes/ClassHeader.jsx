@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { Dropdown } from 'react-bootstrap';
 import { useUser } from '../../context/UserContext';
 import { API_BASE_URL } from '../../config';
-import { classPath, groupByTerm } from '../../utils/classPages';
+import { classPath, groupByTerm, ROLE_LABELS, runsClass } from '../../utils/classPages';
 import { menuLinks } from '../../utils/menuLinks';
 import { studentViewLink } from '../../utils/studentView';
 import './classPages.css';
@@ -45,12 +45,12 @@ export default function ClassHeader({ course = null, courses = [], tabs = [], ta
                 </optgroup>
               ))}
             </select>
-            {course.my_role === 'instructor' && <span className="cp-role cp-role-staff">Instructor</span>}
+            {runsClass(course) && <span className="cp-role cp-role-staff">{ROLE_LABELS[course.my_role]}</span>}
           </>
         )}
         <div className="cp-grow" />
         {/* A plain link, so it can also be opened beside this page in a new tab. */}
-        {course?.my_role === 'instructor' && (
+        {runsClass(course) && (
           <a className="cp-btn cp-view-as" href={studentViewLink(classPath(course.id, tab))}>View as student</a>
         )}
         {user?.student_view && <span className="cp-muted cp-strong">{user.name}</span>}

@@ -7,6 +7,7 @@ const { extractGoogleFileId } = require('../utils/googleIds');
 const requireAuth = require('../middleware/requireAuth');
 const {
   requireActivityEditor,
+  requireActivityReader,
   requireClassEditor,
   requireCourseManager,
   requireRealStaff,
@@ -16,6 +17,7 @@ const {
 // (/api/activity-instances/:id/preview-doc).
 router.use(requireAuth);
 const editor = requireActivityEditor();
+const reader = requireActivityReader();
 
 // ==========================
 // Activity CRUD Endpoints
@@ -129,7 +131,7 @@ router.get('/check-access', requireRealStaff, async (req, res) => {
   }
 });
 
-router.get('/:id/source', editor, controller.getActivitySource);
+router.get('/:id/source', reader, controller.getActivitySource);
 router.put('/:id/source', editor, controller.saveActivitySource);
 router.get('/:id/versions', editor, controller.getVersions);
 router.get('/:id/versions/:number', editor, controller.getVersionText);
@@ -143,7 +145,7 @@ router.post('/:id/import-remote', editor, controller.importRemoteSource);
 router.post('/:id/sandbox-instance', editor, controller.ensureSandboxInstance);
 
 // GET /activities/:name
-router.get('/:id', editor, controller.getActivity);
+router.get('/:id', reader, controller.getActivity);
 
 // POST /activities/:name/launch
 router.post('/:name/launch', requireCourseManager((req) => req.body?.courseId), controller.launchActivityInstance);

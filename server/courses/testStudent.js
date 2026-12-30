@@ -10,7 +10,7 @@
 
 const crypto = require('crypto');
 const db = require('../db');
-const { courseAccess, isStaff, readId } = require('../middleware/access');
+const { courseAccess, readId } = require('../middleware/access');
 const { inferActivityTypeFromActivity, openToStudents } = require('../utils/activityType');
 const { ensureSandboxOwnerSchema } = require('../utils/sandboxOwnerSchema');
 const { classItem, classItems, closedReason } = require('./schedule');
@@ -57,8 +57,7 @@ async function createTestStudent(courseId) {
 /** The test student that `user` acts as in this class, or null when they do not run the class. */
 async function studentViewUser(user, rawCourseId) {
   const courseId = readId(rawCourseId);
-  if (!courseId || !isStaff(user)) return null;
-  if ((await courseAccess(user, courseId)) !== 'manager') return null;
+  if (!courseId || !['manager', 'assistant'].includes(await courseAccess(user, courseId))) return null;
   const known = await findTestStudent(courseId);
   if (known) return known;
   const [[course]] = await db.query('SELECT id FROM courses WHERE id = ?', [courseId]);

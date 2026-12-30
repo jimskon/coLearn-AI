@@ -89,7 +89,7 @@ function attachSockets(server, { sessionMiddleware, isAllowedOrigin }) {
       if (!instanceId) return reply({ ok: false, code: 'bad-id' });
 
       const check = runAccess(user, instanceId).then(
-        (access) => (access === 'manager' || access === 'member' ? 'ok' : 'forbidden'),
+        (access) => (['manager', 'assistant', 'member'].includes(access) ? 'ok' : 'forbidden'),
         (err) => {
           console.error('❌ live access check failed:', err);
           return 'unavailable';

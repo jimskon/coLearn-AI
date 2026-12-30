@@ -19,7 +19,7 @@ export default function StaffClass({ course, activities, units, tab, canAuthor, 
   const [unit, setUnit] = useState('all');
   const { label, one, many, kinds: tabKinds } = workTab(tab);
   const all = activities
-    .map((activity) => ({ activity, card: staffCard(activity, course.id) }))
+    .map((activity) => ({ activity, card: staffCard(activity, course.id, { canManage: course.can_manage }) }))
     .filter(({ card }) => tabKinds.includes(card.kind));
   const items = all.filter(inUnit(unit));
   const kinds = [...new Set(items.map(({ card }) => card.kind))];
@@ -70,7 +70,7 @@ export default function StaffClass({ course, activities, units, tab, canAuthor, 
             hidden={activity.hidden}
             off={activity.hidden || (!card.ready && !card.open)}
           >
-            {card.main.to
+            {!card.main ? null : card.main.to
               ? <Link className={card.ready ? 'cp-btn cp-btn-main' : 'cp-btn'} to={card.main.to} state={{ courseName: course.name }}>{card.main.label}</Link>
               : (
                 <button
@@ -84,7 +84,7 @@ export default function StaffClass({ course, activities, units, tab, canAuthor, 
               )}
             <div className="cp-row">
               {canAuthor && <Link className="cp-btn cp-grow" to={`/editor/${activity.activity_id}`}>Edit</Link>}
-              <button
+              {course.can_manage && <button
                 type="button"
                 className="cp-btn cp-btn-icon"
                 disabled={busyId === activity.activity_id}
@@ -95,7 +95,7 @@ export default function StaffClass({ course, activities, units, tab, canAuthor, 
                 onClick={() => onHide(activity)}
               >
                 {activity.hidden ? <EyeSlashFill size={18} /> : <EyeFill size={18} />}
-              </button>
+              </button>}
               <Dropdown align="end">
                 <Dropdown.Toggle as="button" type="button" className="cp-btn cp-btn-icon" aria-label={`More for ${activity.title}`} id={`more-${activity.activity_id}`}>
                   <ThreeDots size={18} />
@@ -104,7 +104,7 @@ export default function StaffClass({ course, activities, units, tab, canAuthor, 
                   <Dropdown.Item as={Link} to={`/preview/${activity.activity_id}?returnTo=${encodeURIComponent(classPath(course.id, tab))}`}>
                     Preview
                   </Dropdown.Item>
-                  <Dropdown.Item as={Link} to={`${classPath(course.id, 'schedule')}#item-${activity.activity_id}`}>Unit and dates</Dropdown.Item>
+                  {course.can_manage && <Dropdown.Item as={Link} to={`${classPath(course.id, 'schedule')}#item-${activity.activity_id}`}>Unit and dates</Dropdown.Item>}
                   <Dropdown.Item as="button" type="button" onClick={() => onCopyLink(activity)}>Copy student link</Dropdown.Item>
                 </Dropdown.Menu>
               </Dropdown>

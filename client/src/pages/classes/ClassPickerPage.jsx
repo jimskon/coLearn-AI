@@ -3,18 +3,18 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Alert, Spinner } from 'react-bootstrap';
 import { useUser } from '../../context/UserContext';
 import { API_BASE_URL } from '../../config';
-import { groupByTerm, lastClass } from '../../utils/classPages';
+import { groupByTerm, lastClass, ROLE_LABELS, runsClass } from '../../utils/classPages';
 import ClassHeader from './ClassHeader';
 
 function ClassCard({ course }) {
-  const staff = course.my_role === 'instructor';
+  const staff = runsClass(course);
   return (
     <Link to={`/classes/${course.id}`} className="cp-class-card">
       <div className="cp-row">
         <span className="cp-muted cp-strong cp-grow">
           {course.section ? `Section ${course.section}` : course.class_name}
         </span>
-        <span className={`cp-role ${staff ? 'cp-role-staff' : 'cp-role-student'}`}>{staff ? 'Instructor' : 'Student'}</span>
+        <span className={`cp-role ${staff ? 'cp-role-staff' : 'cp-role-student'}`}>{ROLE_LABELS[course.my_role]}</span>
       </div>
       <div className="cp-class-name">{course.name}</div>
       <div className="cp-muted">
@@ -136,7 +136,7 @@ export default function ClassPickerPage() {
                   <Link key={c.id} to={`/classes/${c.id}`} className="cp-list-row">
                     <span className="cp-strong cp-term">{term.label}</span>
                     <span className="cp-grow">{c.name}{c.section ? ` · Section ${c.section}` : ''}</span>
-                    <span className="cp-muted">{c.my_role === 'instructor' ? 'Instructor' : 'Student'}</span>
+                    <span className="cp-muted">{ROLE_LABELS[c.my_role]}</span>
                   </Link>
                 )))}
               </div>

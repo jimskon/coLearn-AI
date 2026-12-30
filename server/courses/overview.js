@@ -1,10 +1,11 @@
 // Data for the class-first pages: the class picker and one class's page.
 const db = require('../db');
 const { listCourseActivities } = require('./controller');
-const { isStaff } = require('../middleware/access');
+const { COURSE_ACCESS_COLUMNS, isStaff } = require('../middleware/access');
 const { filterAccessibleCourses } = require('../research/access');
 const { upcomingRuns } = require('./testStudent');
 const { classItems, closedReason, listUnits } = require('./schedule');
+const { partIn } = require('./staff');
 const { ensureDemoModeSchema } = require('../utils/demoModeSchema');
 
 // Work that was handed in and is not yet marked as reviewed. Only tests and
@@ -13,7 +14,7 @@ const TO_REVIEW = `ai.submitted_at IS NOT NULL AND COALESCE(ai.review_complete, 
   AND COALESCE(a.content_text, '') NOT LIKE '%\\\\\\\\mode{practice}%'`;
 
 function courseSummary(row, user) {
-  const staff = isStaff(user);
+  const part = partIn(user, row);
   return {
     id: row.id,
     name: row.name,
@@ -22,22 +23,21 @@ function courseSummary(row, user) {
     year: row.year,
     class_id: row.class_id,
     class_name: row.class_name,
-    demo: Number(row.class_demo_mode) === 1,
+    demo: Number(row.demo_mode) === 1,
     instructor_name: row.instructor_name,
-    my_role: staff ? 'instructor' : 'student',
+    ...part,
     // Only for the people who run the class.
-    ...(staff ? {
+    ...(part.my_role !== 'student' ? {
       code: row.code,
       student_count: Number(row.student_count || 0),
       to_review: Number(row.to_review || 0),
-      can_edit: user.role !== 'instructor' || Number(row.instructor_id) === Number(user.id),
     } : {}),
   };
 }
 
 const COURSE_COLUMNS = `
-  c.id, c.name, c.code, c.section, c.semester, c.year, c.class_id, c.instructor_id,
-  pc.name AS class_name, COALESCE(pc.demo_mode, 0) AS class_demo_mode, u.name AS instructor_name,
+  c.id, c.name, c.code, c.section, c.semester, c.year, c.class_id, ${COURSE_ACCESS_COLUMNS},
+  pc.name AS class_name, u.name AS instructor_name,
   (SELECT COUNT(*) FROM course_enrollments e JOIN users s ON s.id = e.student_id
     WHERE e.course_id = c.id AND s.role = 'student') AS student_count,
   (SELECT COUNT(*) FROM activity_instances ai JOIN pogil_activities a ON a.id = ai.activity_id
@@ -55,8 +55,9 @@ async function getMyCourses(req, res) {
       `SELECT ${COURSE_COLUMNS} ${COURSE_JOINS}
         WHERE c.instructor_id = ? OR c.id = ?
            OR EXISTS (SELECT 1 FROM course_enrollments ce WHERE ce.course_id = c.id AND ce.student_id = ?)
+           OR EXISTS (SELECT 1 FROM course_staff cs WHERE cs.course_id = c.id AND cs.user_id = ?)
         ORDER BY c.name, c.section`,
-      [req.user.id, req.user.testCourseId || 0, req.user.id]
+      [req.user.id, req.user.id, req.user.id, req.user.testCourseId || 0, req.user.id, req.user.id]
     );
     res.json(rows.map((row) => courseSummary(row, req.user)));
   } catch (err) {
@@ -188,7 +189,7 @@ async function getCourseOverview(req, res) {
   const { user } = req;
   try {
     await ensureDemoModeSchema();
-    const [[row]] = await db.query(`SELECT ${COURSE_COLUMNS} ${COURSE_JOINS} WHERE c.id = ?`, [courseId]);
+    const [[row]] = await db.query(`SELECT ${COURSE_COLUMNS} ${COURSE_JOINS} WHERE c.id = ?`, [user.id, user.id, courseId]);
     if (!row) return res.status(404).json({ error: 'Class not found' });
 
     const staff = isStaff(user);
@@ -199,7 +200,7 @@ async function getCourseOverview(req, res) {
     const extra = staff ? await staffCounts(courseId) : await studentRuns(courseId, user);
     const testCards = user.testCourseId ? await testStudentCards(courseId, extra) : null;
     const course = courseSummary(row, user);
-    // Staff who only joined the class can open it, but not its research.
+    // TAs, and staff who only joined the class, can open it but not its research.
     if (staff) course.can_research = (await filterAccessibleCourses(db, user, [courseId])).length > 0;
 
     res.json({

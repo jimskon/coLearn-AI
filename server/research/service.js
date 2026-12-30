@@ -4,6 +4,7 @@
 // shared filters, and compute metrics. Shared by the API routes and exports.
 
 const { loadResearchTrace } = require('./trace');
+const { decidedLeftOut } = require('./participants');
 const { reconstructInstance, DEFAULT_OPTIONS } = require('./reconstruct');
 const { computeResearchMetrics, sizeBucket, SIZE_BUCKETS } = require('./metrics');
 const { buildDataset, toCsv, toJsonl, JSONL_DATASETS } = require('./exports');
@@ -153,7 +154,8 @@ function courseLabel(c) {
 
 async function computeForCourses(db, courseIds, params = {}) {
   const options = parseOptions(params);
-  const trace = selectActivityTypes(await loadResearchTrace(db, { courseIds, from: options.from, to: options.to }), options.activityTypes);
+  const { runs: leaveOut, students: studentsLeftOut } = await decidedLeftOut(db, courseIds);
+  const trace = selectActivityTypes(await loadResearchTrace(db, { courseIds, from: options.from, to: options.to, leaveOut }), options.activityTypes);
   const runs = applyFilters(buildRuns(trace, options.reconstruct), options);
   const courseLabels = new Map(trace.courses.map((c) => [c.id, courseLabel(c)]));
   const activityTitles = new Map([...trace.activities.values()].map((a) => [a.id, a.title || a.name]));
@@ -181,6 +183,7 @@ async function computeForCourses(db, courseIds, params = {}) {
       firstRunAt: Math.min(...runs.filter((r) => r.activityId === id).map((r) => r.startAt ?? Infinity)),
     })).sort((a, b) => a.firstRunAt - b.firstRunAt).map(({ firstRunAt, ...a }) => ({ ...a, firstRunAt: Number.isFinite(firstRunAt) ? new Date(firstRunAt).toISOString() : null })),
     runsByActivityType: trace.runsByActivityType,
+    studentsLeftOut,
     ...computeResearchMetrics(runs, { excluded: trace.excluded, courseLabels, activityTitles }),
   };
 }
@@ -190,7 +193,8 @@ async function computeForCourses(db, courseIds, params = {}) {
 async function exportDataset(db, courseIds, dataset, params = {}) {
   const secret = researchSecret();
   const options = parseOptions(params);
-  const trace = selectActivityTypes(await loadResearchTrace(db, { courseIds, from: options.from, to: options.to }), options.activityTypes);
+  const { runs: leaveOut } = await decidedLeftOut(db, courseIds);
+  const trace = selectActivityTypes(await loadResearchTrace(db, { courseIds, from: options.from, to: options.to, leaveOut }), options.activityTypes);
   let runs = applyFilters(buildRuns(trace, options.reconstruct), options);
   // Optional: only these activities (exports only; statistics use every activity).
   const activityIds = (Array.isArray(params.exportActivityIds) ? params.exportActivityIds : [])
@@ -212,7 +216,8 @@ async function exportDataset(db, courseIds, dataset, params = {}) {
 // class. Maps and Sets are converted so the result is plain JSON.
 async function reconstructRun(db, courseId, instanceId, params = {}) {
   const options = parseOptions(params);
-  const trace = await loadResearchTrace(db, { courseIds: [courseId] });
+  const { runs: leaveOut } = await decidedLeftOut(db, [courseId]);
+  const trace = await loadResearchTrace(db, { courseIds: [courseId], leaveOut });
   const run = buildRuns(trace, options.reconstruct).find((r) => r.instanceId === instanceId);
   if (!run) {
     return { instanceId, included: false, excluded: trace.excluded };
@@ -283,7 +288,8 @@ function describe(values) {
 const reached = (q) => q.enteredAt != null || q.attempts.length > 0 || q.outcome !== 'not_attempted';
 
 // Per-question and per-group statistics for one activity in one course.
-// Uses the research reconstruction (same rules as the statistics page);
+// Uses the research reconstruction (same rules as the statistics page), with
+// every group: this is for teaching, so nobody is left out;
 // tests, sandbox runs, and groups with no students are excluded.
 async function activitySummary(db, courseId, activityId) {
   const options = parseOptions({});

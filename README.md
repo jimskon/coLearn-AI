@@ -110,6 +110,7 @@ coLearn-AI reconstructs research measures (participation, AI gating, revision, t
 | Migration `025` (`group_activity_slices` table) | Observation view activity strip, idle timer, time-on-task data | `migrations/run-all.sh`, or `bash migrations/025_2026-10-06_add_group_activity_slices.sh`. **Run it before restarting the server**: without the table, recording turns itself off (one log warning) until the next restart. |
 | Migration `026` (`instructor_observations` table) | Observation tags | `migrations/run-all.sh`, or `bash migrations/026_2026-10-06_add_instructor_observations.sh` |
 | Migration `027` (`activity_instances.ended_at`) | Ended – incomplete | `migrations/run-all.sh`. The server also adds the column on first use. |
+| Migration `034` (`research_students` table) | Every statistic and export | `migrations/run-all.sh`, before restarting the server |
 | `RESEARCH_ID_SECRET` in `server/.env` (16+ characters, keep private) | The four row-level research datasets on the Exports tab (the aggregate CSV does not need it) | Set once and never change it: changing it changes every research ID. |
 | Server restart and client build | Any update to these features | As for any deploy. |
 
@@ -144,12 +145,14 @@ Code that reads an activity for a group must go through `server/activities/versi
 ### Research Statistics pages (`/research`, "Research" in the navigation bar)
 
 1. Choose courses, and optionally a date range, group size, question type, and idle threshold (default 10 minutes: longer gaps count only up to the threshold).
-2. Press **Generate**.
+2. Press **Generate**. The first time, and whenever a class has a new student, you choose the students first: everyone starts checked, and you uncheck whoever did not agree to take part. See *Students who did not agree* below.
 3. Use the tabs: **Overview** (scale, data coverage, excluded records), **Participation**, **AI Gating**, **Revision**, **Time**, **Group Size**, **Question Type**, **Over Time** (by week, activity order, or course), **Interventions**, **Exports**.
 
 Every rate shows its numerator and denominator (for example *23.2% · 527 / 2,269*); distributions show median, mean, range, and N. The selection is kept in the page address, so a view can be bookmarked or shared.
 
-**Excluded, and counted on the Overview tab:** tests, instructor sandbox runs, demo classes, groups with no student members, runs outside the date range, duplicate trace rows. Surveys (ungraded multiple choice) are not counted as AI decisions.
+**Excluded, and counted on the Overview tab:** runs with a student left out of the research, tests, instructor sandbox runs, demo classes, groups with no student members, runs outside the date range, duplicate trace rows. Surveys (ungraded multiple choice) are not counted as AI decisions.
+
+**Students who did not agree.** A student who is left out takes every run they were in along, for the whole group: the others answered together with them, so removing one person's rows would not remove their part. That includes runs where they answered and were taken out of the group later. The choice is saved per class and holds for everyone who researches that class, for every statistic and export, and for the administrator's Statistics page. The server computes nothing for a class until every student was decided about. A student left out of one class is pointed out, and starts unchecked, in your other classes. **Choose students** above the tabs changes the choice; putting someone back asks for a second look. Grades, answers, View Groups and its Summary do not change. Files exported earlier are not changed: export them again and delete the old ones. (`research_students`, migration `034`, `server/research/participants.js`; run the migration before restarting the server.)
 
 **Question types** come from the optional `\questiontype{...}` tag (see [MarkUp.md](MarkUp.md)); untagged questions count as `unknown`.
 

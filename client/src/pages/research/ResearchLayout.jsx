@@ -3,6 +3,7 @@ import { Alert, Button, Card, Col, Container, Form, Nav, Row, Spinner, Table } f
 import { Link, Outlet, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { API_BASE_URL } from '../../config';
 import { useUser } from '../../context/UserContext';
+import ResearchStudents from './ResearchStudents';
 import activityGrammar from '../../../../shared/activityGrammar.cjs';
 
 const RESEARCH_ROLES = ['root', 'instructor', 'creator'];
@@ -81,6 +82,9 @@ export default function ResearchLayout() {
   const [result, setResult] = React.useState(null);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState('');
+  // Classes whose students are being chosen, before statistics are computed.
+  const [choosing, setChoosing] = React.useState(null);
+  const [round, setRound] = React.useState(0);
 
   const allowed = RESEARCH_ROLES.includes(user?.role);
 
@@ -112,6 +116,7 @@ export default function ResearchLayout() {
   React.useEffect(() => {
     const selection = readSelection(searchParams);
     setDraft(selection);
+    setChoosing(null);
     if (!allowed || !selection.courseIds.length) {
       setResult(null);
       return undefined;
@@ -128,6 +133,13 @@ export default function ResearchLayout() {
           body: JSON.stringify(selection),
         });
         const json = await res.json().catch(() => ({}));
+        if (json?.code === 'review_students') {
+          if (!cancelled) {
+            setResult(null);
+            setChoosing(json.courseIds);
+          }
+          return;
+        }
         if (!res.ok) throw new Error(json?.error || 'Failed to compute statistics');
         if (!cancelled) setResult(json);
       } catch (err) {
@@ -138,7 +150,7 @@ export default function ResearchLayout() {
     })();
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [appliedKey, allowed]);
+  }, [appliedKey, allowed, round]);
 
   const visible = React.useMemo(() => {
     const q = filter.trim().toLowerCase();
@@ -179,7 +191,8 @@ export default function ResearchLayout() {
   }
   if (!allowed) return null;
 
-  const appliedCourseLabels = readSelection(searchParams).courseIds
+  const appliedCourseIds = readSelection(searchParams).courseIds;
+  const appliedCourseLabels = appliedCourseIds
     .map((id) => courses.find((c) => c.id === id)?.label)
     .filter(Boolean);
 
@@ -312,7 +325,28 @@ export default function ResearchLayout() {
         </Card.Footer>
       </Card>
 
-      <Nav variant="tabs" className="mb-3 flex-nowrap overflow-auto" style={{ whiteSpace: 'nowrap' }}>
+      {choosing ? (
+        <ResearchStudents
+          key={choosing.join(',')}
+          courseIds={choosing}
+          labels={new Map(courses.map((c) => [c.id, c.label]))}
+          onSaved={() => { setChoosing(null); setResult(null); setRound((n) => n + 1); }}
+          onCancel={result ? () => setChoosing(null) : null}
+        />
+      ) : null}
+
+      {!choosing && result ? (
+        <div className="d-flex align-items-center gap-2 mb-3 small">
+          <span>
+            {result.studentsLeftOut
+              ? `${result.studentsLeftOut} student${result.studentsLeftOut === 1 ? '' : 's'} left out, with every run they were in (${result.excluded?.studentsLeftOut ?? 0}).`
+              : 'Every student is included.'}
+          </span>
+          <Button size="sm" variant="outline-secondary" onClick={() => setChoosing(appliedCourseIds)}>Choose students</Button>
+        </div>
+      ) : null}
+
+      {!choosing && <Nav variant="tabs" className="mb-3 flex-nowrap overflow-auto" style={{ whiteSpace: 'nowrap' }}>
         {RESEARCH_TABS.map((tab) => {
           const pathname = tab.path ? `/research/${tab.path}` : '/research';
           const active = location.pathname.replace(/\/$/, '') === pathname;
@@ -324,9 +358,9 @@ export default function ResearchLayout() {
             </Nav.Item>
           );
         })}
-      </Nav>
+      </Nav>}
 
-      {busy && !result ? (
+      {choosing ? null : busy && !result ? (
         <div className="d-flex align-items-center gap-2 text-muted"><Spinner size="sm" animation="border" /> Computing…</div>
       ) : (
         <Outlet context={{ result, busy, selection: readSelection(searchParams) }} />

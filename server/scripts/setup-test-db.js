@@ -290,11 +290,13 @@ async function main() {
     await up(connection);
 
     // View as student, the class's schedule, which every list of a class's work
-    // reads, and who helps teach it, which every access check reads.
+    // reads, who helps teach it, which every access check reads, and who is part
+    // of its research.
     for (const file of [
       '030_2026-12-26_add_test_students.sql',
       '032_2026-12-29_add_class_schedule.sql',
       '033_2026-12-30_add_course_staff.sql',
+      '034_2026-12-30_add_research_students.sql',
     ]) {
       await connection.query(fs.readFileSync(path.join(__dirname, '../../migrations', file), 'utf8'));
     }

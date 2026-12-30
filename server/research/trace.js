@@ -86,9 +86,10 @@ const toMs = (value) => (value == null ? null : new Date(value).getTime());
 
 /**
  * @param {object} db  mysql2 pool
- * @param {{courseIds:number[], from?:Date, to?:Date, activityId?:number}} scope
+ * @param {{courseIds:number[], from?:Date, to?:Date, activityId?:number, leaveOut?:Set<number>}} scope
+ *   leaveOut: runs of students who are not part of the research (./participants.js)
  */
-async function loadResearchTrace(db, { courseIds, from = null, to = null, activityId = null }) {
+async function loadResearchTrace(db, { courseIds, from = null, to = null, activityId = null, leaveOut = null }) {
   const excluded = {
     tests: 0,
     sandboxRuns: 0,
@@ -96,6 +97,7 @@ async function loadResearchTrace(db, { courseIds, from = null, to = null, activi
     noStudentMembers: 0,
     outsideDateRange: 0,
     duplicateRows: 0,
+    ...(leaveOut ? { studentsLeftOut: 0 } : {}),
   };
 
   const [courses] = await db.query(
@@ -128,6 +130,7 @@ async function loadResearchTrace(db, { courseIds, from = null, to = null, activi
       excluded.outsideDateRange += 1;
       return false;
     }
+    if (leaveOut?.has(i.id)) { excluded.studentsLeftOut += 1; return false; }
     return true;
   });
 

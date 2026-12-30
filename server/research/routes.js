@@ -10,6 +10,7 @@ const { requestJsonGrade } = require('../ai/grading');
 const { DATASETS } = require('./exports');
 const { ensureEndedAtSchema } = require('../utils/instanceEnded');
 const { liveForActivity } = require('./live');
+const { listStudents, saveChoices, classesToReview } = require('./participants');
 const { ObservationError, createObservation, deleteObservation } = require('./observations');
 
 const MAX_COURSES = 200;
@@ -45,22 +46,80 @@ router.get('/courses', async (req, res) => {
   }
 });
 
+// The class ids of a request that this person may research, or null after replying.
+async function requestedCourses(req, res, ids = req.body?.courseIds) {
+  if (!requireResearchUser(req, res)) return null;
+  const requested = (Array.isArray(ids) ? ids : [])
+    .map(Number)
+    .filter((n) => Number.isInteger(n) && n > 0);
+  if (!requested.length) {
+    res.status(400).json({ error: 'Select at least one course' });
+    return null;
+  }
+  if (requested.length > MAX_COURSES) {
+    res.status(400).json({ error: `Select at most ${MAX_COURSES} courses` });
+    return null;
+  }
+  const courseIds = await filterAccessibleCourses(db, req.user, requested);
+  if (!courseIds.length) {
+    res.status(403).json({ error: 'No access to the selected courses' });
+    return null;
+  }
+  return courseIds;
+}
+
+// 409 with the classes whose students must be decided about first (./participants.js).
+function replyReviewNeeded(res, err) {
+  if (err?.code !== 'review_students') return false;
+  res.status(err.status).json({ error: err.message, code: err.code, courseIds: err.courseIds });
+  return true;
+}
+
+async function sendStudents(req, res, courseIds) {
+  const [classes, waiting] = [
+    await listStudents(db, courseIds, await accessibleCourseIds(db, req.user)),
+    await classesToReview(db, courseIds),
+  ];
+  res.json({ classes: classes.map((c) => ({ ...c, needsReview: waiting.includes(c.courseId) })) });
+}
+
+// Who is part of the research on these classes. Body: { courseIds }.
+router.post('/students', async (req, res) => {
+  try {
+    const courseIds = await requestedCourses(req, res);
+    if (courseIds) await sendStudents(req, res, courseIds);
+  } catch (err) {
+    console.error('❌ research students:', err);
+    res.status(500).json({ error: 'Failed to load the students' });
+  }
+});
+
+// Body: { classes: [{ courseId, include: [ids], leaveOut: [ids], putBack: [ids] }] }.
+router.put('/students', async (req, res) => {
+  try {
+    const classes = (Array.isArray(req.body?.classes) ? req.body.classes : []).filter((c) => c && typeof c === 'object');
+    const courseIds = await requestedCourses(req, res, classes.map((c) => c.courseId));
+    if (!courseIds) return;
+    for (const courseId of courseIds) {
+      await saveChoices(db, req, { ...classes.find((c) => Number(c.courseId) === courseId), courseId });
+    }
+    await sendStudents(req, res, courseIds);
+  } catch (err) {
+    console.error('❌ research students:', err);
+    res.status(500).json({ error: 'Failed to save the students' });
+  }
+});
+
 // Aggregate metrics for selected courses. Body: { courseIds, from, to,
 // groupSize, questionType, idleMinutes }.
 router.post('/metrics', async (req, res) => {
-  if (!requireResearchUser(req, res)) return;
-  const requested = (Array.isArray(req.body?.courseIds) ? req.body.courseIds : [])
-    .map(Number)
-    .filter((n) => Number.isInteger(n) && n > 0);
-  if (!requested.length) return res.status(400).json({ error: 'Select at least one course' });
-  if (requested.length > MAX_COURSES) return res.status(400).json({ error: `Select at most ${MAX_COURSES} courses` });
-
   try {
-    const courseIds = await filterAccessibleCourses(db, req.user, requested);
-    if (!courseIds.length) return res.status(403).json({ error: 'No access to the selected courses' });
+    const courseIds = await requestedCourses(req, res);
+    if (!courseIds) return;
     await ensureEndedAtSchema();
     res.json(await computeForCourses(db, courseIds, req.body));
   } catch (err) {
+    if (replyReviewNeeded(res, err)) return;
     console.error('❌ research metrics:', err);
     res.status(500).json({ error: 'Failed to compute research metrics' });
   }
@@ -72,24 +131,20 @@ router.post('/exports/:dataset', async (req, res) => {
   if (!requireResearchUser(req, res)) return;
   const dataset = String(req.params.dataset || '');
   if (!DATASETS.includes(dataset)) return res.status(404).json({ error: 'Unknown dataset' });
-  const requested = (Array.isArray(req.body?.courseIds) ? req.body.courseIds : [])
-    .map(Number)
-    .filter((n) => Number.isInteger(n) && n > 0);
-  if (!requested.length) return res.status(400).json({ error: 'Select at least one course' });
-  if (requested.length > MAX_COURSES) return res.status(400).json({ error: `Select at most ${MAX_COURSES} courses` });
   if (String(process.env.RESEARCH_ID_SECRET || '').length < 16) {
     return res.status(503).json({ error: 'Research exports are not set up: RESEARCH_ID_SECRET (16+ characters) must be set in server/.env.' });
   }
 
   try {
-    const courseIds = await filterAccessibleCourses(db, req.user, requested);
-    if (!courseIds.length) return res.status(403).json({ error: 'No access to the selected courses' });
+    const courseIds = await requestedCourses(req, res);
+    if (!courseIds) return;
     await ensureEndedAtSchema();
     const { rows, body, format } = await exportDataset(db, courseIds, dataset, req.body);
     res.set('Content-Type', format === 'jsonl' ? 'application/x-ndjson; charset=utf-8' : 'text/csv; charset=utf-8');
     res.set('X-Row-Count', String(rows));
     res.send(body);
   } catch (err) {
+    if (replyReviewNeeded(res, err)) return;
     console.error('❌ research export:', err);
     res.status(500).json({ error: 'Failed to build the export' });
   }
@@ -108,6 +163,7 @@ router.get('/runs/:instanceId', async (req, res) => {
     await ensureEndedAtSchema();
     res.json(await reconstructRun(db, inst.courseId, instanceId, req.query));
   } catch (err) {
+    if (replyReviewNeeded(res, err)) return;
     console.error('❌ research run:', err);
     res.status(500).json({ error: 'Failed to reconstruct run' });
   }

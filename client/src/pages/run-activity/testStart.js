@@ -1,6 +1,7 @@
 // Waiting for a timed test to start.
 //
-// The server keeps the questions back until the start (server/courses/schedule.js),
+// The server keeps the questions back until the start, and until the access code
+// is entered if the test has one (server/courses/schedule.js),
 // so an open page has to ask for them then. It goes by the server's clock, and
 // the pages of a class do not all ask in the same second.
 
@@ -49,9 +50,10 @@ export function keepAsking(ask, { delay = askDelay, setTimer = setTimeout, clear
 }
 
 /**
- * Whether the page asks for the access code. It is for taking the test: whoever
- * handed it in looks at it again without one. A reopened test asks again.
+ * Whether the page asks for the access code. It is for taking the test: nobody
+ * needs it to look at a test they handed in, or once the test is over. A
+ * reopened test asks again. The server knows who entered it.
  */
-export function asksForCode(activity, { isStudent, codeVerified }) {
-  return !!isStudent && !!activity?.has_access_code && !activity.submitted_at && !codeVerified;
+export function asksForCode(activity, { isStudent, over = false }) {
+  return !!isStudent && !over && !!activity?.has_access_code && !activity.submitted_at && !activity.code_entered;
 }

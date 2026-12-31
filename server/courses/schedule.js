@@ -171,11 +171,14 @@ function testEnd(run) {
  * not: anything that gives them out, or takes answers, asks with { questions: true }.
  * After the end they are only for students who have answers there: their page
  * hands those in. Anyone else would hand in an empty test.
+ * The access code of a test is for taking it: until the end, the student has to
+ * enter it first. Nobody needs it to look at a test they handed in.
  */
 async function runClosedReason(conn, instanceId, { questions = false } = {}) {
   const [[run]] = await conn.query(
     `SELECT COALESCE(ci.hidden, ai.hidden, 0) AS hidden, ci.opens_at,
             ai.test_start_at, ai.test_duration_minutes, ai.test_reopen_until, ai.submitted_at, ai.progress_status,
+            ai.test_access_code IS NOT NULL AND ai.test_code_entered_at IS NULL AS needs_code,
             EXISTS (SELECT 1 FROM response_drafts d WHERE d.activity_instance_id = ai.id)
               OR EXISTS (SELECT 1 FROM responses r WHERE r.activity_instance_id = ai.id) AS has_answers
        FROM activity_instances ai
@@ -188,8 +191,11 @@ async function runClosedReason(conn, instanceId, { questions = false } = {}) {
   const timed = isTimed(run);
   const opensAt = timed ? run.test_start_at : run.opens_at;
   const closed = closedReason({ hidden: Number(run.hidden) === 1, opens_at: finished ? null : opensAt }, { timed: timed && !questions });
-  if (closed || !questions || !timed || finished || Number(run.has_answers) || Date.now() < testEnd(run)) return closed;
-  return { error: 'This test is closed.', closed_at: new Date(testEnd(run)).toISOString() };
+  if (closed || !questions || finished) return closed;
+  if (timed && Date.now() >= testEnd(run)) {
+    return Number(run.has_answers) ? null : { error: 'This test is closed.', closed_at: new Date(testEnd(run)).toISOString() };
+  }
+  return Number(run.needs_code) ? { error: 'Enter the access code of this test first.', code_required: true } : null;
 }
 
 // ---------- routes ----------

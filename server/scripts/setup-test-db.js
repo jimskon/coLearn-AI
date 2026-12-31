@@ -212,7 +212,8 @@ async function main() {
         ADD COLUMN IF NOT EXISTS hidden TINYINT(1) NOT NULL DEFAULT 0,
         ADD COLUMN IF NOT EXISTS locked_before_start TINYINT(1) NOT NULL DEFAULT 0,
         ADD COLUMN IF NOT EXISTS locked_after_end TINYINT(1) NOT NULL DEFAULT 0,
-        ADD COLUMN IF NOT EXISTS test_access_code VARCHAR(6) DEFAULT NULL;
+        ADD COLUMN IF NOT EXISTS test_access_code VARCHAR(6) DEFAULT NULL,
+        ADD COLUMN IF NOT EXISTS test_code_entered_at DATETIME NULL;
 
       CREATE TABLE IF NOT EXISTS group_members (
         id INT AUTO_INCREMENT PRIMARY KEY,

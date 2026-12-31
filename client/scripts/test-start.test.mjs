@@ -17,12 +17,13 @@ test('a test is locked until its start, then runs to its end', () => {
 
 test('the access code is for taking a test, not for looking at it afterwards', () => {
   const withCode = { has_access_code: true, submitted_at: null };
-  const student = { isStudent: true, codeVerified: false };
+  const student = { isStudent: true };
   assert.equal(asksForCode(withCode, student), true);
-  assert.equal(asksForCode(withCode, { ...student, codeVerified: true }), false);
+  assert.equal(asksForCode({ ...withCode, code_entered: true }, student), false);
   assert.equal(asksForCode({ ...withCode, submitted_at: '2026-12-01 10:20:00' }, student), false);
   assert.equal(asksForCode({ has_access_code: false }, student), false);
-  assert.equal(asksForCode(withCode, { isStudent: false, codeVerified: false }), false);
+  assert.equal(asksForCode(withCode, { ...student, over: true }), false, 'nothing left to take');
+  assert.equal(asksForCode(withCode, { isStudent: false }), false);
   assert.equal(asksForCode(null, student), false, 'while the page loads');
 });
 

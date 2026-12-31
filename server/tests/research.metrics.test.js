@@ -151,6 +151,7 @@ function fakeDb(tables) {
     async query(sql) {
       if (/FROM courses c/.test(sql)) return [tables.courses];
       if (/FROM activity_instances ai/.test(sql)) return [tables.instances];
+      if (/activity_version_id/.test(sql)) return [[]]; // no saved versions
       if (/FROM group_members gm/.test(sql)) return [tables.members];
       if (/FROM responses/.test(sql)) return [tables.responses];
       if (/FROM audit_log/.test(sql)) return [[]];

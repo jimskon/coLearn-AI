@@ -14,6 +14,8 @@ const { recordAuditEvent } = require('../utils/auditLogger');
 const { ensureActivitySourceSchema } = require('../utils/activitySourceSchema');
 const { ensureActivityEditLockSchema } = require('../utils/activityEditLockSchema');
 const { validateActivityMarkup } = require('../../shared/activityMarkupValidation.cjs');
+const { courseAccess } = require('../middleware/access');
+const { changeActivityText, listVersions, getVersion, groupsBehind, moveGroups } = require('./versions');
 const { randomUUID } = require('crypto');
 
 const EDIT_LEASE_SECONDS = 120;
@@ -349,17 +351,20 @@ exports.saveActivitySource = async (req, res) => {
     const nextTitle = extractedTitle || rows[0].title;
 
     const localHash = sourceHash(text);
-    const [updateResult] = await db.query(
-      `UPDATE pogil_activities
-          SET content_text = ?,
-              source_type = 'local',
-              title = ?,
-              source_updated_at = NOW(3),
-              source_revision = source_revision + 1,
-              source_origin = 'editor',
-              local_source_hash = ?
-        WHERE id = ? AND source_revision = ?`,
-      [text, nextTitle, localHash, id, expectedRevision]
+    const { result: updateResult, version } = await changeActivityText(
+      db, Number(id), { origin: 'editor', savedBy: req.user?.id || null },
+      async (conn) => (await conn.query(
+        `UPDATE pogil_activities
+            SET content_text = ?,
+                source_type = 'local',
+                title = ?,
+                source_updated_at = NOW(3),
+                source_revision = source_revision + 1,
+                source_origin = 'editor',
+                local_source_hash = ?
+          WHERE id = ? AND source_revision = ?`,
+        [text, nextTitle, localHash, id, expectedRevision]
+      ))[0]
     );
 
     if (!updateResult.affectedRows) {
@@ -386,6 +391,8 @@ exports.saveActivitySource = async (req, res) => {
       activity_id: Number(id),
       source_type: 'local',
       title: nextTitle,
+      version: version?.number ?? null,
+      groups_behind: await groupsBehindFor(req.user, Number(id)),
       source_updated_at: saved?.source_updated_at || null,
       source_revision: saved?.source_revision || 0,
       source_origin: saved?.source_origin || null,
@@ -404,6 +411,120 @@ exports.saveActivitySource = async (req, res) => {
   } catch (err) {
     console.error('saveActivitySource error:', err);
     return res.status(500).json({ error: 'Could not save activity source.' });
+  }
+};
+
+// The classes with groups on an older version, as far as this user runs them.
+// Extra information beside a save, so failing to count never fails the save.
+async function groupsBehindFor(user, activityId) {
+  try {
+    const classes = await groupsBehind(db, activityId);
+    const mine = await Promise.all(classes.map((c) => courseAccess(user, c.courseId)));
+    return classes.filter((_, i) => mine[i] === 'manager');
+  } catch (err) {
+    console.error('groupsBehind error:', err);
+    return [];
+  }
+}
+
+/** Every saved version of an activity, and the classes with groups on an older one. */
+exports.getVersions = async (req, res) => {
+  const id = Number(req.params.id);
+  try {
+    res.json({ versions: await listVersions(db, id), groups_behind: await groupsBehindFor(req.user, id) });
+  } catch (err) {
+    console.error('getVersions error:', err);
+    res.status(500).json({ error: 'Could not load the versions of this activity.' });
+  }
+};
+
+exports.getVersionText = async (req, res) => {
+  try {
+    const version = await getVersion(db, Number(req.params.id), Number(req.params.number) || 0);
+    if (!version) return res.status(404).json({ error: 'There is no such version.' });
+    return res.json({ number: version.number, text: version.text });
+  } catch (err) {
+    console.error('getVersionText error:', err);
+    return res.status(500).json({ error: 'Could not load this version.' });
+  }
+};
+
+/** Make an older version current again. It is saved as a new version; nothing is lost. */
+exports.restoreVersion = async (req, res) => {
+  const id = Number(req.params.id);
+  const expectedRevision = Number(req.body?.expected_revision);
+  if (!Number.isInteger(expectedRevision) || expectedRevision < 0) {
+    return res.status(400).json({ error: 'expected_revision is required to restore safely.' });
+  }
+  try {
+    await ensureActivitySourceSchema();
+    await ensureActivityEditLockSchema();
+    const version = await getVersion(db, id, Number(req.params.number) || 0);
+    if (!version) return res.status(404).json({ error: 'There is no such version.' });
+
+    const lease = await getActivityEditLease(id);
+    if (lease && !(await hasValidActivityEditLease(id, req.user.id, req.body?.edit_lease_token))) {
+      const owner = lease.owner_name || lease.owner_email || 'Another instructor';
+      return res.status(423).json({ error: `${owner} is editing this activity.`, owner_name: owner, expires_at: lease.expires_at });
+    }
+
+    const title = extractTitleFromText(version.text);
+    const { result, version: saved } = await changeActivityText(
+      db, id, { origin: 'restore', savedBy: req.user.id, restoredFrom: version.number },
+      async (conn) => (await conn.query(
+        `UPDATE pogil_activities
+            SET content_text = ?,
+                source_type = 'local',
+                title = COALESCE(?, title),
+                source_updated_at = NOW(3),
+                source_revision = source_revision + 1,
+                source_origin = 'restore',
+                local_source_hash = ?
+          WHERE id = ? AND source_revision = ?`,
+        [version.text, title || null, sourceHash(version.text), id, expectedRevision]
+      ))[0]
+    );
+    if (!result.affectedRows) {
+      return res.status(409).json({ error: 'This activity changed after you opened it. Reload before restoring.' });
+    }
+    void recordAuditEvent('activity_version_restored', {
+      req, userId: req.user.id, activityId: id, details: { from_version: version.number, saved_as: saved?.number ?? null },
+    });
+    const [[now]] = await db.query('SELECT title, source_updated_at, source_revision FROM pogil_activities WHERE id = ?', [id]);
+    return res.json({
+      text: version.text, title: now.title, version: saved?.number ?? null, source_type: 'local', source_origin: 'restore',
+      source_revision: now.source_revision, source_updated_at: now.source_updated_at,
+      groups_behind: await groupsBehindFor(req.user, id),
+    });
+  } catch (err) {
+    console.error('restoreVersion error:', err);
+    return res.status(500).json({ error: 'Could not restore this version.' });
+  }
+};
+
+/** Put a class's working groups, or its finished tests (to regrade them), on the current version. */
+exports.moveGroupsToCurrent = async (req, res) => {
+  const id = Number(req.params.id);
+  const courseId = Number(req.body?.courseId);
+  const which = req.body?.which;
+  if (!Number.isInteger(courseId) || courseId <= 0 || !['working', 'finishedTests'].includes(which)) {
+    return res.status(400).json({ error: 'courseId and which are required.' });
+  }
+  try {
+    if ((await courseAccess(req.user, courseId)) !== 'manager') {
+      return res.status(403).json({ error: 'You do not have access to this class.' });
+    }
+    const { version, moved } = await moveGroups(db, id, courseId, which);
+    if (moved.length) {
+      void recordAuditEvent('activity_groups_moved_to_version', {
+        req, userId: req.user.id, activityId: id, courseId,
+        details: { which, to_version: version, runs: moved.map((r) => ({ id: r.id, from: r.fromVersion })) },
+      });
+    }
+    return res.json({ moved: moved.length, version, groups_behind: await groupsBehindFor(req.user, id) });
+  } catch (err) {
+    console.error('moveGroupsToCurrent error:', err);
+    return res.status(500).json({ error: 'Could not move the groups to the current version.' });
   }
 };
 
@@ -487,21 +608,24 @@ exports.importRemoteSource = async (req, res) => {
     }
     const nextTitle = extractTitleFromText(remoteText) || activity.title;
     const syncedHash = sourceHash(remoteText);
-    const [updateResult] = await db.query(
-      `UPDATE pogil_activities
-          SET content_text = ?,
-              source_type = 'local',
-              title = ?,
-              source_updated_at = NOW(3),
-              source_revision = source_revision + 1,
-              source_origin = 'google_import',
-              local_source_hash = ?,
-              remote_source_hash = ?,
-              remote_updated_at = ?,
-              last_synced_hash = ?,
-              last_synced_at = NOW(3)
-        WHERE id = ? AND source_revision = ?`,
-      [remoteText, nextTitle, syncedHash, syncedHash, sqlDate(remote.updated_at), syncedHash, id, expectedRevision]
+    const { result: updateResult } = await changeActivityText(
+      db, Number(id), { origin: 'google_import', savedBy: req.user?.id || null },
+      async (conn) => (await conn.query(
+        `UPDATE pogil_activities
+            SET content_text = ?,
+                source_type = 'local',
+                title = ?,
+                source_updated_at = NOW(3),
+                source_revision = source_revision + 1,
+                source_origin = 'google_import',
+                local_source_hash = ?,
+                remote_source_hash = ?,
+                remote_updated_at = ?,
+                last_synced_hash = ?,
+                last_synced_at = NOW(3)
+          WHERE id = ? AND source_revision = ?`,
+        [remoteText, nextTitle, syncedHash, syncedHash, sqlDate(remote.updated_at), syncedHash, id, expectedRevision]
+      ))[0]
     );
     if (!updateResult.affectedRows) {
       const [[current]] = await db.query(

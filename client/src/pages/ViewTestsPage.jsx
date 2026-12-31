@@ -38,6 +38,17 @@ export default function ViewTestsPage() {
   const [resetOpen, setResetOpen] = useState(false);
   const [resetting, setResetting] = useState(false);
 
+  // A TA sees and grades the tests, but does not change their times or delete them.
+  const [canManage, setCanManage] = useState(false);
+  useEffect(() => {
+    let stale = false;
+    fetch(`${API_BASE_URL}/api/courses/${courseId}/info`, { credentials: 'include' })
+      .then((res) => (res.ok ? res.json() : {}))
+      .then((info) => { if (!stale) setCanManage(info.can_manage === true); })
+      .catch((err) => console.error('Could not load the class:', err));
+    return () => { stale = true; };
+  }, [courseId]);
+
 
 
   const toLocalInputValue = (utcString) => {
@@ -51,7 +62,7 @@ export default function ViewTestsPage() {
   const fetchTests = async () => {
     try {
       const res = await fetch(
-        `${API_BASE_URL}/api/activity-instances/by-activity/${courseId}/${activityId}`
+        `${API_BASE_URL}/api/activity-instances/by-activity/${courseId}/${activityId}`, { credentials: 'include' }
       );
       const data = await res.json();
       console.log('RAW group[0]:', data.groups?.[0]);
@@ -394,7 +405,7 @@ console.log('test_start_at raw:', data.groups?.[0]?.test_start_at);
                         View
                       </Button>
 
-                      {hasTiming && (
+                      {hasTiming && canManage && (
                         <Button
                           variant={isSubmitted ? 'warning' : 'outline-secondary'}
                           size="sm"
@@ -403,22 +414,22 @@ console.log('test_start_at raw:', data.groups?.[0]?.test_start_at);
                           {isSubmitted ? 'Reopen (submitted)' : 'Reopen'}
                         </Button>
                       )}
-                      <Button
+                      {canManage && <Button
                         variant="outline-primary"
                         size="sm"
                         onClick={() => openEdit(t)}
                       >
                         Edit
-                      </Button>
+                      </Button>}
 
-                      <Button
+                      {canManage && <Button
                         variant="outline-danger"
                         size="sm"
                         title="Danger zone (Clear / Delete)"
                         onClick={() => setDangerModal({ instanceId, studentLabel, action: null })}
                       >
                         ⚠️
-                      </Button>
+                      </Button>}
                     </div>
                   </td>
                 </tr>
@@ -427,7 +438,7 @@ console.log('test_start_at raw:', data.groups?.[0]?.test_start_at);
           </tbody>
         </Table>
       )}
-      {!loading && !error && tests.length > 0 && (
+      {!loading && !error && tests.length > 0 && canManage && (
         <div className="d-flex justify-content-end mt-3 mb-4">
           <Button variant="outline-danger" onClick={() => setResetOpen(true)}>
             Reset test…

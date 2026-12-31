@@ -1,18 +1,21 @@
 const fs = require('node:fs');
 const path = require('node:path');
-const OpenAI = require('openai');
 require('dotenv').config();
-const { envTokens, getAiModels, isReasoningModel, envReasoningEffort } = require('./runtimeFeatures');
-const { recordAiTokenLimit, responseHitLimit } = require('./auditLogger');
+const {
+  envTokens, getAiModels, modelProvider, isModelUsable, isReasoningModel, envReasoningEffort,
+} = require('./runtimeFeatures');
+const { runAi } = require('../ai/client');
 
 // Creator reasoning effort (server/.env; see README, "AI models"). Blank = model default.
 const CREATOR_REASONING_EFFORT = envReasoningEffort('CREATOR_REASONING_EFFORT');
 const CREATOR_TEMPLATE_PATH = path.join(__dirname, '..', 'templates', 'activity_creator_template.txt');
 const MARKUP_HOUSE_STYLE_PATH = path.join(__dirname, '..', 'templates', 'activity_markup_house_style.txt');
-const DEFAULT_CREATOR_OPENAI_TIMEOUT_MS = 45000;
+const DEFAULT_CREATOR_TIMEOUT_MS = Object.freeze({ openai: 45000, anthropic: 150000 });
+// Room for a whole draft plus Claude's thinking.
+const CREATOR_CLAUDE_MIN_TOKENS = 8000;
 const CREATOR_HOUSE_STYLE_SUMMARY = [
   'Markup rules:',
-  '- Start with \\title{...}, \\mode{...}, \\language{...}, \\studentlevel{...}, \\activitycontext{...}, and \\retries{n}.',
+  '- Start with \\title{...}, \\mode{...}, \\language{...}, \\studentlevel{...}, and \\activitycontext{...}.',
   '- Use \\section{Title} or \\section{Title}{minutes} for each requested section.',
   '- Put interactive work inside \\questiongroup{...} ... \\endquestiongroup.',
   '- Put each prompt inside \\question{...} ... \\endquestion.',
@@ -52,7 +55,7 @@ function buildActivityGenerationInstructions(modeOrFlag) {
   return [
     'You are an expert instructional designer creating editable activity markup for coLearn-AI.',
     'Return only valid activity markup. Do not use Markdown code fences. Do not add commentary before or after the markup.',
-    'Use these commands when appropriate: \\title{...}, \\mode{...}, \\language{...}, \\studentlevel{...}, \\activitycontext{...}, \\retries{n}, \\section{...}, \\section{...}{minutes}, \\questiongroup{...}, \\question{...}, \\textresponse{n}, \\info{target,seconds}{...}, \\sampleresponses{...}, \\feedbackprompt{...}, \\followupprompt{...}, \\questiontype{...}, \\python ... \\endpython, \\pythonremote ... \\endpythonremote, \\cpp ... \\endcpp, \\ai{mode}, \\aititle{...}, \\aiprompt{...}, \\aiguardrail{...}, \\aicontext{...}, \\aiinput{n}, \\endai, \\endquestion, \\endquestiongroup.',
+    'Use these commands when appropriate: \\title{...}, \\mode{...}, \\language{...}, \\studentlevel{...}, \\activitycontext{...}, \\section{...}, \\section{...}{minutes}, \\questiongroup{...}, \\question{...}, \\textresponse{n}, \\info{target,seconds}{...}, \\sampleresponses{...}, \\feedbackprompt{...}, \\followupprompt{...}, \\questiontype{...}, \\python ... \\endpython, \\pythonremote ... \\endpythonremote, \\cpp ... \\endcpp, \\ai{mode}, \\aititle{...}, \\aiprompt{...}, \\aiguardrail{...}, \\aicontext{...}, \\aiinput{n}, \\endai, \\endquestion, \\endquestiongroup.',
     'Only include \\info blocks if the creator explicitly asks for them.',
     'If you use \\info, only use these targets: questiongroup, question, textresponse, coderesponse, submitbutton, and aifeedback. Never use \\info{instructor,...}.',
     isTestMode
@@ -70,7 +73,6 @@ function buildActivityGenerationInstructions(modeOrFlag) {
     !isSectionlessMode && 'If a timed section plan is provided, use the exact section titles and emit them as \\section{Title}{minutes}.',
     'If the activity uses turtle graphics, always wrap the turtle code in \\pythonturtle ... \\endpythonturtle.',
     'For \\pythonturtle blocks, do not invent tiny explicit timeouts. Omit the timeout unless a specific non-default runtime limit is truly needed. Prefer \\pythonturtle{WxH} over \\pythonturtle{WxH,timeout}.',
-    'Emit one global \\retries{n} directive near the top of the activity using the requested retry count.',
     'If you include code examples, wrap them in explicit code blocks such as \\cpp ... \\endcpp, \\python ... \\endpython, or \\pythonremote ... \\endpythonremote. Never paste raw code directly into question text.',
     'Only use a runnable \\python block when students must write or modify executable Python code.',
     'If students are asked to modify existing code, repeat the current code in a new editable \\python block so they can run and test the changed version.',
@@ -85,15 +87,13 @@ function buildActivityGenerationInstructions(modeOrFlag) {
     'If you do use an \\ai block, place it directly inside a \\questiongroup (between questions), not inside a \\question. If the model places it inside a question, move the whole AI block so it sits between questions before returning the draft. It is a learning tool, not a response: do not add \\textresponse, samples, feedback prompts, scores, or retries for the AI block itself. Keep it tightly scoped and include a guardrail. Do not add \\aimodel: the deployment default AI model is used.',
     'Use the compact house-style rules below as syntax guidance.',
     'For mode=group, use collaborative prompts and progression.',
-    'For mode=playground, write an experimentation-first prompt sequence for instructor-led demonstration and student exploration. Playground work should feel saved and revisitable.',
-    'For mode=demo, use concise temporary demo-style prompts for short-lived conference/demo flows.',
+    'For mode=demo, write an experimentation-first prompt sequence for instructor-led demonstration and student exploration. Students can come back to their work, and nothing is graded.',
     'For mode=assignment, write a lab/project assignment that can be completed in smaller milestones and revised over time. Make the steps concrete but not necessarily linear, and favor prompts that help students plan, prototype, test, and assemble their solution.',
     'Use \\responsemode{answer} for ordinary questions and \\responsemode{questions} for prompts that ask students to write questions.',
     'For multiple-choice questions, write the answer as the exact text of one choice: \\multiplechoice{exact answer text}. Then add one \\choice{...} line for each option and close with \\endmultiplechoice.',
     'Do not use A/B/C/D letters or numeric labels inside \\multiplechoice{...}; the parser compares the exact answer text against the \\choice{...} lines.',
     'If a multiple-choice question is a survey or opinion item, keep \\multiplechoice{} blank and still provide the choices with \\choice{...}.',
-    'For mode=playground, use guided observation, prediction, and explanation prompts suitable for instructor demonstration and student experimentation. Playground work should be saved and revisitable.',
-    'For mode=demo, use concise temporary demo-style prompts for short-lived conference/demo flows.',
+    'For mode=demo, use guided observation, prediction, and explanation prompts suitable for instructor demonstration and student experimentation.',
     'For mode=test, use concise, direct prompts suitable for individual completion and avoid collaborative wording.',
     'Make the activity reflect the creator brief, not generic filler.',
     '',
@@ -157,7 +157,6 @@ function renderFallbackTemplate({
   selectedModel,
   majorSections,
   timedSections,
-  retriesRequired,
   language = 'English',
   classLevel,
   classTopicDomain,
@@ -177,7 +176,6 @@ function renderFallbackTemplate({
     .replace('__CLASS_TOPIC_DOMAIN__', sanitizeHeaderValue(classTopicDomain, 'Not specified'))
     .replace('__DURATION_MINUTES__', String(durationMinutes))
     .replace('__SELECTED_MODEL__', sanitizeHeaderValue(selectedModel, getAiModels().creator[0]))
-    .replace('__RETRIES_REQUIRED__', String(Math.max(0, Math.round(Number(retriesRequired) || 0))))
     .replace('__MAJOR_SECTIONS_BLOCK__', normalizeTextBlock(renderedMajorSections.join(', '), isSectionlessMode ? 'No sections requested.' : 'Not specified.'))
     .replace('__TIMED_SECTIONS_BLOCK__', normalizeTextBlock(
       normalizeTimedSections(renderedTimedSections).map((section) => `${section.title}: ${section.minutes} minutes`).join('\n'),
@@ -339,21 +337,6 @@ function normalizeLearningObjectivesSection(text) {
 
 function escapeRegExp(value) {
   return String(value || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
-function applyRetriesDirective(text, retriesRequired) {
-  const count = Math.max(0, Math.round(Number(retriesRequired) || 0));
-  const directive = `\\retries{${count}}`;
-
-  if (/^\\retries\{\d+\}$/m.test(text)) {
-    return text.replace(/^\\retries\{\d+\}$/m, directive);
-  }
-
-  const lines = String(text || '').split(/\r?\n/);
-  const anchorIndex = lines.findIndex((line) => /^\\activitycontext\{/.test(line.trim()) || /^\\studentlevel\{/.test(line.trim()) || /^\\mode\{/.test(line.trim()));
-  const insertAt = anchorIndex >= 0 ? anchorIndex + 1 : 0;
-  lines.splice(insertAt, 0, directive);
-  return lines.join('\n');
 }
 
 function applyTimedSectionDirectives(text, timedSections) {
@@ -826,7 +809,6 @@ function coercePlaintextActivityToMarkup(text, fallbackInput) {
     `\\mode{${metadata.mode}}`,
     `\\studentlevel{${metadata.studentLevel}}`,
     `\\activitycontext{${metadata.activityContext}}`,
-    `\\retries{${Math.max(0, Math.round(Number(fallbackInput?.retriesRequired) || 0))}}`,
   ];
 
   let currentSection = '';
@@ -1008,10 +990,7 @@ function normalizeGeneratedDraft(text, fallbackInput) {
       repairGeneratedMarkupClosures(
         normalizePythonTurtleDirectives(
           applyTimedSectionDirectives(
-            applyRetriesDirective(
-              normalizeLearningObjectivesSection(plaintextMarkup || stripped),
-              normalizedFallbackInput.retriesRequired
-            ),
+            normalizeLearningObjectivesSection(plaintextMarkup || stripped),
             normalizedFallbackInput.timedSections
           )
         )
@@ -1041,48 +1020,32 @@ function normalizeGeneratedDraft(text, fallbackInput) {
   };
 }
 
-function getCreatorOpenAiTimeoutMs() {
-  const parsed = Number(process.env.CREATOR_OPENAI_TIMEOUT_MS || DEFAULT_CREATOR_OPENAI_TIMEOUT_MS);
-  return Number.isFinite(parsed) && parsed >= 1000 ? parsed : DEFAULT_CREATOR_OPENAI_TIMEOUT_MS;
+// CREATOR_OPENAI_TIMEOUT_MS, when set, applies to either provider.
+function creatorTimeoutMs(model) {
+  const parsed = Number(process.env.CREATOR_OPENAI_TIMEOUT_MS);
+  return Number.isFinite(parsed) && parsed >= 1000 ? parsed : DEFAULT_CREATOR_TIMEOUT_MS[modelProvider(model)];
 }
 
-async function withTimeout(promise, timeoutMs, label) {
-  let timer = null;
-  try {
-    return await Promise.race([
-      promise,
-      new Promise((_, reject) => {
-        timer = setTimeout(() => {
-          reject(new Error(`${label} timed out after ${timeoutMs}ms`));
-        }, timeoutMs);
-      }),
-    ]);
-  } finally {
-    if (timer) clearTimeout(timer);
-  }
-}
+const canReachModel = (model) => isModelUsable(model) || isModelUsable(getAiModels().fallback);
 
-async function generateWithOpenAI({
+async function generateWithAi({
   title,
   mode,
   durationMinutes,
   selectedModel,
   majorSections,
   timedSections,
-  retriesRequired,
   language = 'English',
   classLevel,
   classTopicDomain,
   classDescription,
   activityDescription,
 }) {
-  const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
   const normalizedTimedSections = normalizeTimedSections(timedSections);
   const normalizedMode = String(mode || 'group').trim().toLowerCase();
   const isTestMode = normalizedMode === 'test';
   const isAssignmentMode = normalizedMode === 'assignment';
   const isSectionlessMode = isTestMode || isAssignmentMode;
-  const timeoutMs = getCreatorOpenAiTimeoutMs();
 
   const system = buildActivityGenerationInstructions(normalizedMode);
 
@@ -1091,7 +1054,6 @@ async function generateWithOpenAI({
     `Mode: ${mode}`,
     `Activity language: ${language}. Write all student-facing markup, sample responses, and feedback prompts in this language.`,
     `Target duration (minutes): ${durationMinutes}`,
-    `Global retries required before bypass: ${Math.max(0, Math.round(Number(retriesRequired) || 0))}`,
     isSectionlessMode
       ? 'No section headings or section timers should appear in the draft.'
       : `Use these major sections in this order: ${(majorSections || []).join(' | ') || 'Learning Objectives | Exploration | Concept Invention | Application | Reflection'}`,
@@ -1108,31 +1070,32 @@ async function generateWithOpenAI({
     'Write a useful first-pass activity draft now.',
   ].join('\n\n');
 
-  const request = {
+  // A draft that reached the limit is cut off; the creator sees what came back.
+  const reply = await runAi({
+    job: 'create',
+    api: 'responses',
     model: selectedModel,
-    instructions: system,
-    input: user,
-    text: { format: { type: 'text' } },
-    max_output_tokens: envTokens('CREATOR_DRAFT_TOKENS', 3500),
-  };
+    request: (model) => ({
+      model,
+      instructions: system,
+      input: user,
+      text: { format: { type: 'text' } },
+      max_output_tokens: envTokens('CREATOR_DRAFT_TOKENS', 3500),
+      ...creatorSampling(model, 0.7),
+    }),
+    effort: CREATOR_REASONING_EFFORT,
+    claudeEffort: 'medium',
+    claudeMinTokens: CREATOR_CLAUDE_MIN_TOKENS,
+    timeoutMs: creatorTimeoutMs,
+    limitSetting: 'CREATOR_DRAFT_TOKENS',
+    where: 'activity creator draft',
+  });
+  return reply.text;
+}
 
-  if (!isReasoningModel(selectedModel)) {
-    request.temperature = 0.7;
-  } else if (CREATOR_REASONING_EFFORT) {
-    request.reasoning = { effort: CREATOR_REASONING_EFFORT };
-  }
-
-  const response = await withTimeout(
-    openai.responses.create(request),
-    timeoutMs,
-    'Creator draft generation'
-  );
-  if (responseHitLimit(response)) {
-    // The draft is cut off; the creator sees what came back, and this is logged.
-    recordAiTokenLimit({ setting: 'CREATOR_DRAFT_TOKENS', limit: request.max_output_tokens, model: selectedModel, where: 'activity creator draft' });
-  }
-  const raw = response.output_text || '';
-  return raw;
+function creatorSampling(model, temperature) {
+  if (!isReasoningModel(model)) return { temperature };
+  return CREATOR_REASONING_EFFORT ? { reasoning: { effort: CREATOR_REASONING_EFFORT } } : {};
 }
 
 function normalizeQuestionMarkup(text) {
@@ -1216,11 +1179,7 @@ function buildQuestionRevisionInstructions() {
   ].join('\n');
 }
 
-function isOutputTokenTruncation(response) {
-  return response?.status === 'incomplete' && response?.incomplete_details?.reason === 'max_output_tokens';
-}
-
-async function reviseQuestionWithOpenAI({
+async function reviseQuestionWithAi({
   questionMarkup,
   revisionRequest,
   selectedModel,
@@ -1230,8 +1189,6 @@ async function reviseQuestionWithOpenAI({
   classDescription,
   groupTitle,
 }) {
-  const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
-  const timeoutMs = getCreatorOpenAiTimeoutMs();
   const system = buildQuestionRevisionInstructions();
   const user = [
     `Activity title: ${title || 'Untitled activity'}`,
@@ -1243,37 +1200,36 @@ async function reviseQuestionWithOpenAI({
     'Current question markup:',
     questionMarkup,
   ].join('\n\n');
-  const request = {
+  const limit = envTokens('CREATOR_REVISION_TOKENS', 3200);
+  const ask = (times) => runAi({
+    job: 'revise',
+    api: 'responses',
     model: selectedModel,
-    instructions: system,
-    input: user,
-    text: { format: buildQuestionRevisionResponseFormat() },
-    max_output_tokens: envTokens('CREATOR_REVISION_TOKENS', 3200),
-  };
-  if (!isReasoningModel(selectedModel)) request.temperature = 0.35;
-  else if (CREATOR_REASONING_EFFORT) request.reasoning = { effort: CREATOR_REASONING_EFFORT };
-  const createResponse = (maxOutputTokens) => withTimeout(
-    openai.responses.create({ ...request, max_output_tokens: maxOutputTokens }),
-    timeoutMs,
-    'Creator question revision'
-  );
+    request: (model) => ({
+      model,
+      instructions: system,
+      input: user,
+      text: { format: buildQuestionRevisionResponseFormat() },
+      max_output_tokens: limit * times,
+      ...creatorSampling(model, 0.35),
+    }),
+    effort: CREATOR_REASONING_EFFORT,
+    claudeEffort: 'medium',
+    claudeMinTokens: CREATOR_CLAUDE_MIN_TOKENS * times,
+    timeoutMs: creatorTimeoutMs,
+    // Logged only when the second, doubled try is cut off too.
+    limitSetting: times > 1 ? 'CREATOR_REVISION_TOKENS' : null,
+    where: 'activity creator question revision',
+  });
 
-  let response = await createResponse(request.max_output_tokens);
-  if (isOutputTokenTruncation(response)) {
-    response = await createResponse(request.max_output_tokens * 2);
+  let reply = await ask(1);
+  if (reply.hitLimit) reply = await ask(2);
+  if (reply.hitLimit) {
+    throw new Error(`Question revision ran out of output tokens even at double CREATOR_REVISION_TOKENS (${reply.limit}). Raise CREATOR_REVISION_TOKENS in server/.env.`);
   }
-  if (response?.status === 'incomplete') {
-    const reason = response?.incomplete_details?.reason || 'unknown reason';
-    if (responseHitLimit(response)) {
-      recordAiTokenLimit({ setting: 'CREATOR_REVISION_TOKENS', limit: request.max_output_tokens * 2, model: selectedModel, where: 'activity creator question revision' });
-      throw new Error(`Question revision ran out of output tokens even at double CREATOR_REVISION_TOKENS (${request.max_output_tokens * 2}). Raise CREATOR_REVISION_TOKENS in server/.env.`);
-    }
-    throw new Error(`Question revision output was incomplete after retry (${reason}).`);
-  }
-
-  const output = String(response?.output_text || '').trim();
-  if (!output) throw new Error('Question revision returned an empty response.');
-  return output;
+  if (reply.refused) throw new Error('The AI declined to revise this question.');
+  if (!reply.text) throw new Error('Question revision returned an empty response.');
+  return reply.text;
 }
 
 async function generateActivityDraft(input) {
@@ -1284,25 +1240,23 @@ async function generateActivityDraft(input) {
     selectedModel: input.selectedModel,
     majorSections: input.majorSections,
     timedSections: input.timedSections,
-    retriesRequired: input.retriesRequired,
     classLevel: input.classLevel,
     classTopicDomain: input.classTopicDomain,
     classDescription: input.classDescription,
     activityDescription: input.activityDescription,
   };
 
-  const apiKey = process.env.OPENAI_API_KEY;
-  if (!apiKey || apiKey === 'test-key') {
+  if (!canReachModel(input.selectedModel)) {
     return {
       text: renderFallbackTemplate(fallbackInput),
       generation_status: 'fallback',
-      generation_error: 'OPENAI_API_KEY is not configured for live generation.',
+      generation_error: 'No AI API key is configured for live generation.',
       raw_model_output: null,
     };
   }
 
   try {
-    const generated = await generateWithOpenAI(fallbackInput);
+    const generated = await generateWithAi(fallbackInput);
     const normalized = normalizeGeneratedDraft(generated, fallbackInput);
     if (normalized.usedFallback) {
       console.warn('[activityCreator] Falling back after validation failure.');
@@ -1338,23 +1292,23 @@ async function reviseQuestionDraft(input) {
     };
   }
 
-  const apiKey = process.env.OPENAI_API_KEY;
-  if (!apiKey || apiKey === 'test-key') {
+  const selectedModel = input.selectedModel || getAiModels().creator[0];
+  if (!canReachModel(selectedModel)) {
     return {
       proposedQuestionMarkup: questionMarkup,
       summary: [],
-      warnings: ['OPENAI_API_KEY is not configured for live revision. The current question was returned unchanged.'],
+      warnings: ['No AI API key is configured for live revision. The current question was returned unchanged.'],
       generation_status: 'fallback',
-      generation_error: 'OPENAI_API_KEY is not configured for live revision.',
+      generation_error: 'No AI API key is configured for live revision.',
       raw_model_output: null,
     };
   }
 
   try {
-    const raw = await reviseQuestionWithOpenAI({
+    const raw = await reviseQuestionWithAi({
       questionMarkup,
       revisionRequest,
-      selectedModel: input.selectedModel || getAiModels().creator[0],
+      selectedModel,
       title: input.title,
       classLevel: input.classLevel,
       classTopicDomain: input.classTopicDomain,
@@ -1400,7 +1354,6 @@ module.exports = {
   buildActivityGenerationInstructions,
   buildQuestionRevisionInstructions,
   buildQuestionRevisionResponseFormat,
-  isOutputTokenTruncation,
   parseQuestionRevisionOutput,
   normalizeQuestionMarkup,
   renderFallbackTemplate,

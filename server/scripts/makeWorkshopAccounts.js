@@ -21,14 +21,13 @@
 
 const fs = require('fs');
 const path = require('path');
-const axios = require('axios');
 const bcrypt = require('bcrypt');
 const readline = require('readline');
 const db = require('../db');
+const { findCourse, enrollUser } = require('./enrollment');
 
 const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
 
-const BASE_URL = process.env.BASE_URL || 'http://localhost:4000/api';
 const EXTRA = Number.parseInt(process.env.EXTRA ?? '5', 10);
 
 function prompt(q) {
@@ -138,17 +137,6 @@ async function upsertUser(email, name, role, passwordHash) {
   return { id: result.insertId, reused: false };
 }
 
-async function enroll(courseCode, userId) {
-  try {
-    await axios.post(`${BASE_URL}/courses/enroll-by-code`, { code: courseCode, userId });
-  } catch (err) {
-    const status = err.response?.status;
-    const msg = JSON.stringify(err.response?.data || {});
-    if (status === 409 || (status === 400 && /already/i.test(msg))) return;
-    throw new Error(`Enrolling user ${userId} in "${courseCode}" failed (${status || err.message}): ${msg}`);
-  }
-}
-
 function csvCell(v) {
   const s = String(v ?? '');
   return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
@@ -177,6 +165,8 @@ async function main() {
       codes[a] = (await prompt(`Course code to enroll the "${a}" students in (blank to skip): `)).trim();
     }
     const allCodes = [...new Set(Object.values(codes).filter(Boolean))];
+    const courses = {}; // by code; a wrong code stops here, before any account is made
+    for (const code of allCodes) courses[code] = await findCourse(code);
 
     const ok = (await prompt(`\nCreate/update ${everyone.length * 2} accounts? Existing accounts with these emails get the new name and password. Type "yes": `)).trim().toLowerCase();
     if (ok !== 'yes') { console.log('Cancelled.'); return; }
@@ -187,7 +177,7 @@ async function main() {
       const c = await upsertUser(p.creator, p.name, 'creator', passwordHash);
       p.studentId = s.id;
       const targets = p.table === 'spare' ? allCodes : [codes[p.activity]].filter(Boolean);
-      for (const code of targets) await enroll(code, s.id);
+      for (const code of targets) await enrollUser(courses[code].id, s.id);
       console.log(`✔ ${p.name}: ${p.student} (${s.reused ? 'updated' : 'new'}), ${p.creator} (${c.reused ? 'updated' : 'new'})${targets.length ? `, enrolled in ${targets.join(', ')}` : ''}`);
     }
 

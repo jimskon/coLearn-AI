@@ -10,6 +10,23 @@
 /*!40014 SET @OLD_FOREIGN_KEY_CHECKS=@@FOREIGN_KEY_CHECKS, FOREIGN_KEY_CHECKS=0 */;
 /*!40101 SET @OLD_SQL_MODE=@@SQL_MODE, SQL_MODE='NO_AUTO_VALUE_ON_ZERO' */;
 /*!40111 SET @OLD_SQL_NOTES=@@SQL_NOTES, SQL_NOTES=0 */;
+DROP TABLE IF EXISTS `activity_ai_models`;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!40101 SET character_set_client = utf8mb4 */;
+CREATE TABLE `activity_ai_models` (
+  `course_id` int(11) NOT NULL,
+  `activity_id` int(11) NOT NULL,
+  `model` varchar(100) NOT NULL,
+  `set_by_user_id` int(11) DEFAULT NULL,
+  `updated_at` timestamp NOT NULL DEFAULT current_timestamp() ON UPDATE current_timestamp(),
+  PRIMARY KEY (`course_id`,`activity_id`),
+  KEY `fk_ai_models_activity` (`activity_id`),
+  KEY `fk_ai_models_user` (`set_by_user_id`),
+  CONSTRAINT `fk_ai_models_activity` FOREIGN KEY (`activity_id`) REFERENCES `pogil_activities` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `fk_ai_models_course` FOREIGN KEY (`course_id`) REFERENCES `courses` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `fk_ai_models_user` FOREIGN KEY (`set_by_user_id`) REFERENCES `users` (`id`) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+/*!40101 SET character_set_client = @saved_cs_client */;
 DROP TABLE IF EXISTS `activity_edit_locks`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!40101 SET character_set_client = utf8mb4 */;
@@ -95,6 +112,31 @@ CREATE TABLE `activity_instances` (
   CONSTRAINT `fk_ai_submitted_by_user` FOREIGN KEY (`submitted_by_user_id`) REFERENCES `users` (`id`) ON DELETE SET NULL
 ) ENGINE=InnoDB AUTO_INCREMENT=5852 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
+DROP TABLE IF EXISTS `ai_usage`;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!40101 SET character_set_client = utf8mb4 */;
+CREATE TABLE `ai_usage` (
+  `id` bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+  `created_at` datetime NOT NULL COMMENT 'UTC',
+  `course_id` int(11) DEFAULT NULL,
+  `activity_id` int(11) DEFAULT NULL,
+  `activity_instance_id` int(11) DEFAULT NULL,
+  `job` varchar(32) NOT NULL COMMENT 'answer_check, code_check, ai_block, grading, practice, trial, summary, create, revise',
+  `provider` varchar(16) NOT NULL COMMENT 'openai or anthropic',
+  `model` varchar(100) NOT NULL,
+  `input_tokens` int(10) unsigned NOT NULL DEFAULT 0 COMMENT 'whole prompt, cached parts included',
+  `cached_tokens` int(10) unsigned NOT NULL DEFAULT 0 COMMENT 'part of input read from the cache',
+  `cache_write_tokens` int(10) unsigned NOT NULL DEFAULT 0 COMMENT 'part of input stored in the cache',
+  `output_tokens` int(10) unsigned NOT NULL DEFAULT 0 COMMENT 'thinking included',
+  `cost_usd` decimal(12,6) DEFAULT NULL COMMENT 'estimate; NULL = price not known',
+  `duration_ms` int(10) unsigned NOT NULL DEFAULT 0,
+  `outcome` varchar(16) NOT NULL COMMENT 'ok, limit, unusable, refused, timeout, error',
+  `is_fallback` tinyint(1) NOT NULL DEFAULT 0 COMMENT 'answered by AI_FALLBACK_MODEL',
+  PRIMARY KEY (`id`),
+  KEY `idx_ai_usage_created` (`created_at`),
+  KEY `idx_ai_usage_activity` (`course_id`,`activity_id`,`activity_instance_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+/*!40101 SET character_set_client = @saved_cs_client */;
 DROP TABLE IF EXISTS `audit_log`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!40101 SET character_set_client = utf8mb4 */;
@@ -143,6 +185,55 @@ CREATE TABLE `code_alias_backup_1622_1626` (
   `response_type` enum('text','code','python','cpp','run_output') NOT NULL DEFAULT 'text',
   `response` text NOT NULL,
   `answered_by_user_id` int(11) NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+/*!40101 SET character_set_client = @saved_cs_client */;
+DROP TABLE IF EXISTS `coaching_groups`;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!40101 SET character_set_client = utf8mb4 */;
+CREATE TABLE `coaching_groups` (
+  activity_instance_id INT NOT NULL,
+  group_num INT NOT NULL,
+  section_key VARCHAR(64) NULL,
+  planned_seconds INT NOT NULL,
+  active_seconds DECIMAL(10,1) NOT NULL DEFAULT 0,
+  last_tick_at DATETIME(3) NULL,
+  last_activity_at DATETIME(3) NULL,
+  checks INT NOT NULL DEFAULT 0,
+  last_check_at DATETIME(3) NULL,
+  last_answers MEDIUMTEXT NULL,
+  notes MEDIUMTEXT NULL,
+  reply_kind VARCHAR(20) NULL,
+  reply_text TEXT NULL,
+  reply_for INT NULL,
+  can_continue TINYINT(1) NOT NULL DEFAULT 0,
+  follow_up_asked TINYINT(1) NOT NULL DEFAULT 0,
+  finished_by VARCHAR(10) NULL,
+  finished_at DATETIME(3) NULL,
+  PRIMARY KEY (activity_instance_id, group_num),
+  CONSTRAINT coaching_groups_run FOREIGN KEY (activity_instance_id)
+    REFERENCES activity_instances (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+/*!40101 SET character_set_client = @saved_cs_client */;
+DROP TABLE IF EXISTS `coaching_replies`;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!40101 SET character_set_client = utf8mb4 */;
+CREATE TABLE `coaching_replies` (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  activity_instance_id INT NOT NULL,
+  group_num INT NOT NULL,
+  created_at DATETIME(3) NOT NULL,
+  check_trigger VARCHAR(10) NOT NULL,
+  stage VARCHAR(10) NOT NULL,
+  active_seconds DECIMAL(10,1) NOT NULL,
+  planned_seconds INT NOT NULL,
+  strength VARCHAR(10) NULL,
+  reply_kind VARCHAR(20) NOT NULL,
+  reply_text TEXT NULL,
+  notes MEDIUMTEXT NULL,
+  PRIMARY KEY (id),
+  KEY coaching_replies_run (activity_instance_id, group_num, id),
+  CONSTRAINT coaching_replies_run_fk FOREIGN KEY (activity_instance_id)
+    REFERENCES activity_instances (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 DROP TABLE IF EXISTS `course_enrollments`;

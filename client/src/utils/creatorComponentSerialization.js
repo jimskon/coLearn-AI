@@ -13,6 +13,10 @@ import activityGrammar from '../../../shared/activityGrammar.cjs';
 // that adding a tag to the language cannot silently make the editor delete it.
 const managedQuestionTags = new Set(activityGrammar.MANAGED_QUESTION_TAGS);
 
+// Question tags with a control that may also hold a value the control cannot
+// show: the author's line stays unless the control is changed. Tag -> field.
+const KEPT_TAGS = { questiontype: 'questionType', cognitivetag: 'cognitiveTag', aimode: 'aiMode' };
+
 function linesForRange(sourceText, startLine, endLine) {
   const lines = String(sourceText || '').split('\n');
   const start = Number(startLine) - 1;
@@ -100,7 +104,7 @@ function blockEnd(componentLines, startIndex, closeTag) {
 function managedQuestionBodyLines(componentLines) {
   const preserved = [];
   const originalScoreBlocks = {};
-  const originalQuestionTypeLines = [];
+  const originalLines = { questiontype: [], cognitivetag: [], aimode: [] };
   let inCode = false;
 
   // Skip \question{...} itself, however many source lines its braces span.
@@ -145,10 +149,12 @@ function managedQuestionBodyLines(componentLines) {
       continue;
     }
 
-    if (name === 'questiontype') {
+    if (KEPT_TAGS[name]) {
       // Kept verbatim (even an unknown value) unless the inspector changes it.
-      preserved.push(FIELD_TOKEN('questiontype'));
-      originalQuestionTypeLines.push(line);
+      const endIndex = braceSpanEnd(componentLines, index);
+      preserved.push(FIELD_TOKEN(name));
+      originalLines[name].push(...componentLines.slice(index, endIndex + 1));
+      index = endIndex;
       continue;
     }
 
@@ -161,7 +167,7 @@ function managedQuestionBodyLines(componentLines) {
     preserved.push(line);
   }
 
-  return { preserved, originalScoreBlocks, originalQuestionTypeLines };
+  return { preserved, originalScoreBlocks, originalLines };
 }
 
 /**
@@ -213,9 +219,12 @@ export function serializeQuestionComponent(sourceText, block, edits, selectedCod
   const followup = String(edits?.followupPrompt || '').trim();
   const mode = String(edits?.responseMode || block?.responseMode || 'answer').trim().toLowerCase() || 'answer';
 
-  const { preserved: body, originalScoreBlocks, originalQuestionTypeLines } = managedQuestionBodyLines(component);
-  const questionType = String(edits?.questionType ?? block?.questionType ?? '').trim().toLowerCase();
-  const questionTypeChanged = edits?.questionType !== undefined && questionType !== String(block?.questionType || '');
+  const { preserved: body, originalScoreBlocks, originalLines } = managedQuestionBodyLines(component);
+  const keptLines = Object.fromEntries(Object.entries(KEPT_TAGS).map(([tag, field]) => {
+    const value = String(edits?.[field] ?? '').trim();
+    if (edits?.[field] === undefined || value === String(block?.[field] || '')) return [tag, originalLines[tag]];
+    return [tag, value ? [`\\${tag}{${value}}`] : []];
+  }));
 
   const fieldLines = {
     responsemode: (mode !== 'answer' || meta?.responseModeLine) ? [`\\responsemode{${mode}}`] : [],
@@ -232,9 +241,7 @@ export function serializeQuestionComponent(sourceText, block, edits, selectedCod
     sampleresponses: (sample || meta?.sampleLines?.length) ? [`\\sampleresponses{${sample}}`] : [],
     feedbackprompt: (feedback || meta?.feedbackLines?.length) ? [`\\feedbackprompt{${feedback}}`] : [],
     followupprompt: (followup || meta?.followupLines?.length) ? [`\\followupprompt{${followup}}`] : [],
-    questiontype: questionTypeChanged
-      ? (questionType ? [`\\questiontype{${questionType}}`] : [])
-      : originalQuestionTypeLines,
+    ...keptLines,
   };
 
   const scoreBlocks = {
@@ -280,8 +287,8 @@ export function serializeQuestionComponent(sourceText, block, edits, selectedCod
     if (!placed.has(`score:${scoreType}`)) introduced.push(...scoreBlocks[scoreType]);
   }
 
-  // A new \questiontype goes last, where it is conventionally written.
-  const trailing = placed.has('questiontype') ? [] : fieldLines.questiontype;
+  // These go last, where they are conventionally written.
+  const trailing = Object.keys(KEPT_TAGS).flatMap((tag) => (placed.has(tag) ? [] : keptLines[tag]));
 
   // Write a named question's name back unchanged: dropping it would rename the
   // question and detach its stored answers.
@@ -331,12 +338,9 @@ export function serializeQuestionGroupComponent(sourceText, block, edits) {
   const range = linesForRange(sourceText, meta.groupLine, meta.endGroupLine);
   if (!range) return sourceText;
   const title = String(edits?.title || '').trim() || 'New Question Group';
-  const retries = Math.max(0, Number.parseInt(edits?.retriesRequired, 10) || 0);
-  const body = range.component.slice(1, -1).filter((line) => !/^\s*\\retries\{\d+\}\s*$/.test(line));
   let nextText = replaceRange(sourceText, meta.groupLine, meta.endGroupLine, [
     `\\questiongroup{${title}}`,
-    ...(meta.retriesLine || retries !== 0 ? [`\\retries{${retries}}`] : []),
-    ...body,
+    ...range.component.slice(1, -1),
     '\\endquestiongroup',
   ]);
 

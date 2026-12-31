@@ -17,10 +17,13 @@ import {
 import { API_BASE_URL } from '../config';
 import { useUser } from '../context/UserContext';
 import { FaUserCheck, FaLaptop, FaRandom } from 'react-icons/fa';
-import { formatUtcToLocal, parseUtcDbDatetime } from '../utils/time';
+import { formatUtcToLocal, parseUtcDbDatetime, utcToLocalInputValue } from '../utils/time';
 import GroupActivityStrip, { StripKeyButton } from '../components/research/GroupActivityStrip';
 import ObservationButtons from '../components/research/ObservationButtons';
 import ActivitySummaryModal from '../components/research/ActivitySummaryModal';
+import AiModelBar from '../components/AiModelBar';
+import useAiModel from '../hooks/useAiModel';
+import { usageText } from '../utils/aiUsage';
 
 function progressLabelFromInstanceRow(g) {
   // For assignments, use submitted_at / has_responses rather than the
@@ -245,7 +248,11 @@ export default function ViewGroupsPage() {
       return 'classic';
     }
   });
-  const isObservationView = viewMode === 'observation';
+  // What the user may do in this class; null until known.
+  const [part, setPart] = useState(null);
+  const canManage = part?.can_manage !== false; // a TA runs the groups, but does not set them up or delete work
+  const canResearch = part?.can_research !== false;
+  const isObservationView = viewMode === 'observation' && canResearch;
   const changeViewMode = (mode) => {
     setViewMode(mode);
     try { window.localStorage.setItem(VIEW_MODE_KEY, mode); } catch { /* storage unavailable */ }
@@ -268,6 +275,7 @@ export default function ViewGroupsPage() {
   const isDemoInstructor = user?.demo_mode === 'instructor';
   // Tests and assignments give each student a private instance — 'add to group' = 'enroll student'
   const isSoloMode = activityType === 'test' || activityType === 'assignment';
+  const ai = useAiModel(courseId, activityId, { live: true });
 
   // Group setup / unassigned-students panel
   const [selectedUnassigned, setSelectedUnassigned] = useState(new Set());
@@ -278,16 +286,6 @@ export default function ViewGroupsPage() {
   const [pendingGroups, setPendingGroups] = useState([]); // generated/cloned groups awaiting save
   const [savingGroups, setSavingGroups] = useState(false);
   const [selectedGroupInstance, setSelectedGroupInstance] = useState('');
-
-  // Convert UTC db string to datetime-local input value
-  const toLocalInput = (utcStr) => {
-    if (!utcStr) return '';
-    const d = new Date(utcStr);
-    if (isNaN(d.getTime())) return '';
-    const pad = (n) => String(n).padStart(2, '0');
-    return d.getFullYear() + '-' + pad(d.getMonth()+1) + '-' + pad(d.getDate()) +
-      'T' + pad(d.getHours()) + ':' + pad(d.getMinutes());
-  };
 
   const saveDueDate = async () => {
     if (!dueEdit || !dueEdit.dueAt) return;
@@ -332,6 +330,13 @@ export default function ViewGroupsPage() {
         );
       });
       await Promise.all(promises);
+      // Also the class's date, for students added later.
+      await fetch(`${API_BASE_URL}/api/courses/${courseId}/activities/${activityId}/settings`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ due_at: dueUtc }),
+      });
       setBulkDue({ dueAt: '', reopen: false, saving: false });
       await fetchGroups({ quiet: true });
     } catch (err) {
@@ -473,6 +478,7 @@ export default function ViewGroupsPage() {
         if (!res.ok) throw new Error(data?.error || 'Failed to load course info');
         if (!cancelled) {
           setIsDemoClass(Boolean(data?.class_demo_mode));
+          setPart(data);
         }
       } catch (err) {
         console.error('❌ Error fetching course info:', err);
@@ -956,7 +962,7 @@ export default function ViewGroupsPage() {
             {courseName && <div className="text-muted">{courseName}</div>}
           </div>
           <div className="d-flex align-items-center gap-2 flex-wrap">
-            <ButtonGroup size="sm" aria-label="View">
+            {canResearch && <ButtonGroup size="sm" aria-label="View">
               <Button
                 variant={isObservationView ? 'outline-secondary' : 'secondary'}
                 onClick={() => changeViewMode('classic')}
@@ -970,8 +976,8 @@ export default function ViewGroupsPage() {
               >
                 Observation
               </Button>
-            </ButtonGroup>
-            {!isSoloMode && ['instructor', 'root', 'creator'].includes(user?.role) && (
+            </ButtonGroup>}
+            {!isSoloMode && canResearch && (
               <Button
                 variant="outline-primary"
                 onClick={() => setShowSummary(true)}
@@ -990,7 +996,13 @@ export default function ViewGroupsPage() {
           </div>
         </div>
 
-        {isDemoClass && (
+        {ai.data ? (
+          <div className="pb-3">
+            <AiModelBar ai={ai} graded={isSoloMode} showUsage />
+          </div>
+        ) : null}
+
+        {isDemoClass && canManage && (
           <div className="pb-3">
             <Button
               variant="outline-danger"
@@ -1110,13 +1122,13 @@ export default function ViewGroupsPage() {
                               <span className="small">
                                 {group.assignment_due_at ? formatUtcToLocal(group.assignment_due_at) : '—'}
                               </span>
-                              {!isDemoInstructor && (
+                              {!isDemoInstructor && canManage && (
                                 <Button
                                   size="sm" variant="outline-secondary" className="py-0 px-1"
                                   title="Edit due date"
                                   onClick={() => setDueEdit({
                                     instanceId: group.instance_id,
-                                    dueAt: toLocalInput(group.assignment_due_at),
+                                    dueAt: utcToLocalInputValue(group.assignment_due_at),
                                     reopen: false,
                                     isSubmitted: !!group.submitted_at,
                                   })}
@@ -1133,7 +1145,7 @@ export default function ViewGroupsPage() {
                             >
                               {isComplete ? 'Review' : 'View'}
                             </Button>
-                            {!isDemoInstructor && (
+                            {!isDemoInstructor && canManage && (
                               <Button
                                 variant="outline-danger" size="sm"
                                 title="Danger zone"
@@ -1266,7 +1278,7 @@ export default function ViewGroupsPage() {
                         {isComplete ? 'Review Activity' : 'View Activity'}
                       </Button>
 
-                      {!isDemoInstructor ? (
+                      {!isDemoInstructor && (canManage || (!isSoloMode && !isComplete)) ? (
                         <Button
                           variant="outline-danger"
                           size="sm"
@@ -1349,7 +1361,7 @@ export default function ViewGroupsPage() {
                                 onClick={function() {
                                   setDueEdit({
                                     instanceId: group.instance_id,
-                                    dueAt: toLocalInput(group.assignment_due_at),
+                                    dueAt: utcToLocalInputValue(group.assignment_due_at),
                                     reopen: false,
                                     isSubmitted: !!group.submitted_at,
                                   });
@@ -1368,6 +1380,9 @@ export default function ViewGroupsPage() {
                       </div>
                     )}
                     {activityType !== 'assignment' && <GroupProgressBars group={group} />}
+                    {ai.data?.usage?.runs?.[instanceId] ? (
+                      <div className="small text-muted mt-2">AI: {usageText(ai.data.usage.runs[instanceId])}</div>
+                    ) : null}
                   </Card.Body>
                 </Card>
               </Col>
@@ -1451,7 +1466,7 @@ export default function ViewGroupsPage() {
       </Card>
 
       {/* ======= UNASSIGNED STUDENTS PANEL ======= */}
-      {activityType !== 'test' && !isDemoInstructor && (
+      {activityType !== 'test' && !isDemoInstructor && (canManage || groups.length > 0) && (
         <Card className="my-4">
           <Card.Header className="fw-semibold">
             Unassigned Students {available.length > 0 && <Badge bg="secondary" className="ms-1">{available.length}</Badge>}
@@ -1539,7 +1554,7 @@ export default function ViewGroupsPage() {
                 </div>
 
                 {/* Generate new groups */}
-                <div className="d-flex gap-2 align-items-center flex-wrap mb-2">
+                {canManage && <div className="d-flex gap-2 align-items-center flex-wrap mb-2">
                   {activityType !== 'assignment' && (
                     <Form.Select
                       value={groupSize}
@@ -1564,10 +1579,10 @@ export default function ViewGroupsPage() {
                   <Button variant="outline-primary" onClick={generateGroupsFromUnassigned}>
                     {activityType === 'assignment' ? 'Enroll Selected Students' : 'Randomly Generate Groups'}
                   </Button>
-                </div>
+                </div>}
 
                 {/* Clone groups from another activity */}
-                {courseActivities.filter((a) => a.has_groups && Number(a.activity_id) !== Number(activityId)).length > 0 && (
+                {canManage && courseActivities.filter((a) => a.has_groups && Number(a.activity_id) !== Number(activityId)).length > 0 && (
                   <div className="d-flex gap-2 align-items-center flex-wrap mb-2">
                     <Form.Select
                       value={cloneFromActivityId}
@@ -1625,7 +1640,7 @@ export default function ViewGroupsPage() {
         </Card>
       )}
 
-      {activityType === 'assignment' && !isDemoInstructor && (
+      {activityType === 'assignment' && !isDemoInstructor && canManage && (
         <Card className="my-4">
           <Card.Body>
             <div className="fw-semibold mb-2">Change Due Date for All Students</div>
@@ -1774,12 +1789,12 @@ export default function ViewGroupsPage() {
             </div>
           ) : (
             <div className="d-flex flex-column gap-2">
-              <Button
+              {canManage && <Button
                 variant="outline-danger"
                 onClick={() => setDangerModal(function(p) { return Object.assign({}, p, { action: 'clear' }); })}
               >
                 Clear Answers
-              </Button>
+              </Button>}
               {dangerModal && !(dangerModal.totalGroups > 0 && dangerModal.completedGroups >= dangerModal.totalGroups) && (
                 <Button
                   variant="outline-warning"
@@ -1788,12 +1803,12 @@ export default function ViewGroupsPage() {
                   Force Advance to Next Question Group
                 </Button>
               )}
-              <Button
+              {canManage && <Button
                 variant="danger"
                 onClick={() => setDangerModal(function(p) { return Object.assign({}, p, { action: 'delete' }); })}
               >
                 Delete Instance
-              </Button>
+              </Button>}
             </div>
           )}
         </Modal.Body>

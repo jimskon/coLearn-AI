@@ -29,7 +29,7 @@ export default function ManageActivitiesPage() {
       return;
     }
 
-    fetch(`${API_BASE_URL}/api/classes/${classId}/activities`)
+    fetch(`${API_BASE_URL}/api/classes/${classId}/activities`, { credentials: 'include' })
       .then(res => res.json())
       .then(data => {
         if (Array.isArray(data)) {
@@ -64,6 +64,7 @@ export default function ManageActivitiesPage() {
     };
 
     const res = await fetch(`${API_BASE_URL}/api/classes/${classId}/activities`, {
+      credentials: 'include',
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
@@ -86,7 +87,7 @@ export default function ManageActivitiesPage() {
     }
 
     try {
-      const res = await fetch(`${API_BASE_URL}/api/activities/check-access?url=${encodeURIComponent(pendingActivity.sheet_url)}`);
+      const res = await fetch(`${API_BASE_URL}/api/activities/check-access?url=${encodeURIComponent(pendingActivity.sheet_url)}`, { credentials: 'include' });
 
       let result = { access: false };
       if (res.ok) {
@@ -113,6 +114,7 @@ export default function ManageActivitiesPage() {
 
   const handleDelete = async (name) => {
     const res = await fetch(`${API_BASE_URL}/api/classes/${classId}/activities/${name}`, {
+      credentials: 'include',
       method: 'DELETE'
     });
 
@@ -131,6 +133,7 @@ export default function ManageActivitiesPage() {
     };
 
     const res = await fetch(`${API_BASE_URL}/api/classes/${classId}/activities/${activity.name}`, {
+      credentials: 'include',
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)

@@ -80,3 +80,7 @@ Each run has a folder in `~/colearn-upgrades/` with its log, both fingerprints a
 ## Smaller updates
 
 `scripts/deploy-production.sh` still works for an update with no database migrations. If the update has any, it stops before changing anything and points here.
+
+## Pages that are open during an upgrade
+
+A page compares its version with the server's when it is opened, when the browser tab comes back into view, and every five minutes. An old page reloads by itself when it is opened; one that is in use shows a **Reload** button. A page from before version 2.7.3 has no such check: when a group submits an answer there, it is asked to reload the page.

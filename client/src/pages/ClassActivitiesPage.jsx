@@ -22,7 +22,7 @@ export default function ClassActivitiesPage() {
     if (!user || (user.role !== 'root' && user.role !== 'creator')) {
       navigate('/dashboard');
     } else {
-      fetch(`${API_BASE_URL}/api/classes/${classId}/activities`)
+      fetch(`${API_BASE_URL}/api/classes/${classId}/activities`, { credentials: 'include' })
         .then(res => res.json())
         .then(setActivities);
     }
@@ -41,6 +41,7 @@ console.log("Sending activity to backend:", {
   createdBy: user.id
 });
     const res = await fetch(`${API_BASE_URL}/api/classes/${classId}/activities`, {
+      credentials: 'include',
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -56,6 +57,7 @@ console.log("Sending activity to backend:", {
 
   const handleUpdate = async (activity) => {
     const res = await fetch(`${API_BASE_URL}/api/classes/${classId}/activities/${activity.name}`, {
+      credentials: 'include',
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(activity)
@@ -65,7 +67,7 @@ console.log("Sending activity to backend:", {
   };
 
   const handleDelete = async (name) => {
-    await fetch(`${API_BASE_URL}/api/classes/${classId}/activities/${name}`, { method: 'DELETE' });
+    await fetch(`${API_BASE_URL}/api/classes/${classId}/activities/${name}`, { credentials: 'include', method: 'DELETE' });
     setActivities(activities.filter(a => a.name !== name));
   };
 

@@ -7,7 +7,7 @@ import { useUser } from '../context/UserContext';
 import { studentsOnlySorted } from '../utils/resultsRoster';
 import { toMoodleGradesCsv, downloadCsv, moodleCsvFilename } from '../utils/moodleCsv';
 
-export default function ManageCourseHWPage() {
+export default function ManageCourseHWPage({ embedded = false }) {
   const { courseId } = useParams();
   const { user } = useUser();
   const navigate = useNavigate();
@@ -177,11 +177,13 @@ export default function ManageCourseHWPage() {
         </Table>
       )}
 
-      <div className="mt-3">
-        <Button variant="secondary" onClick={() => navigate(-1)}>
-          Back
-        </Button>
-      </div>
+      {!embedded && (
+        <div className="mt-3">
+          <Button variant="secondary" onClick={() => navigate(-1)}>
+            Back
+          </Button>
+        </div>
+      )}
     </Container>
   );
 }

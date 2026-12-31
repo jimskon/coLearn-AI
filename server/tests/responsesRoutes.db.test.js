@@ -42,6 +42,7 @@ async function cleanupCreatedRows() {
 
   if (instanceIds.length) {
     await db.query(`DELETE FROM response_drafts WHERE activity_instance_id IN (?)`, [instanceIds]);
+    await db.query(`DELETE FROM group_members WHERE activity_instance_id IN (?)`, [instanceIds]);
     await db.query(`DELETE FROM responses WHERE activity_instance_id IN (?)`, [instanceIds]);
     await db.query(`DELETE FROM activity_instances WHERE id IN (?)`, [instanceIds]);
   }
@@ -124,6 +125,18 @@ async function ensureSchema() {
       active_student_id INT DEFAULT NULL,
       group_number INT DEFAULT NULL,
       start_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS group_members (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      activity_instance_id INT NOT NULL,
+      student_id INT NOT NULL,
+      role VARCHAR(32) DEFAULT NULL,
+      connected TINYINT(1) NOT NULL DEFAULT 0,
+      last_heartbeat DATETIME NULL,
+      UNIQUE KEY uniq_group_member (activity_instance_id, student_id)
     )
   `);
 
@@ -212,6 +225,13 @@ async function createInstance({ activityId, courseId, status = 'in_progress' }) 
   return remember('instances', result.insertId);
 }
 
+async function joinGroup(instanceId, studentId) {
+  await db.query(
+    'INSERT INTO group_members (activity_instance_id, student_id) VALUES (?, ?)',
+    [instanceId, studentId]
+  );
+}
+
 async function createFixture() {
   const instructor = await createUser('instructor');
   const student = await createUser('student');
@@ -219,6 +239,7 @@ async function createFixture() {
   const courseId = await createCourse({ instructorId: instructor.id, classId });
   const activityId = await createActivity({ classId, createdBy: instructor.id });
   const instanceId = await createInstance({ activityId, courseId });
+  await joinGroup(instanceId, student.id);
 
   return {
     instructor,
@@ -575,6 +596,7 @@ test('group readback returns the same merged answers without python_feedback dec
 test('mark-complete flips the activity instance status to completed', async () => {
   const { student, activityId, courseId } = await createFixture();
   const instanceId = await createInstance({ activityId, courseId, status: 'in_progress' });
+  await joinGroup(instanceId, student.id);
 
   const response = await requestJson(student, '/api/responses/mark-complete', {
     method: 'POST',

@@ -4,6 +4,7 @@ const { google } = require('googleapis');
 const { authorize } = require('../utils/googleAuth');
 const { inferActivityTypeFromActivity, inferActivityTypeFromLines, inferAuthoredModeFromLines } = require('../utils/activityType');
 const { loadActivitySourceLines } = require('../utils/activityContent');
+const { RUN_SOURCE, RUN_SOURCE_FROM, loadRunSource, openRunSource } = require('../activities/versions');
 const { gradeTestQuestion } = require('../ai/controller');
 const { practiceMultipleChoiceHint } = require('../ai/grading');
 const { deleteAbandonedInstances } = require('../utils/emptyInstances');
@@ -18,6 +19,9 @@ const { TURN_REASONS, recordTurnChange, recordInstructorForceAdvance, recordPaus
 const { recordActivity } = require('../research/activityRecorder');
 const { JSDOM } = require('jsdom');
 const { recordAuditEvent } = require('../utils/auditLogger');
+const { clearCoaching } = require('../coaching/service');
+const { classItem, closedReason, runClosedReason, storeItem } = require('../courses/schedule');
+const { isStaff } = require('../middleware/access');
 const { ensureTestFocusSchema } = require('../utils/testFocusSchema');
 const { ensureAssignmentDueSchema } = require('../utils/assignmentDueSchema');
 const { ensureRandomizeOrderSchema } = require('../utils/randomizeOrderSchema');
@@ -518,6 +522,20 @@ function computeTestWindow(instance) {
 }
 
 
+/**
+ * Sends 403 and returns true when a student hands in work before the start.
+ * Handing in finishes a run, and a finished run's questions can be read.
+ * (An activity hidden meanwhile still takes the work of those who are in it.)
+ */
+async function rejectBeforeStart(req, res, instanceId) {
+  if (isStaff(req.user)) return false;
+  const closed = await runClosedReason(db, instanceId, { questions: true });
+  if (!closed?.opens_at) return false;
+  res.status(403).json(closed);
+  return true;
+}
+
+
 // ========== ROUTE CONTROLLERS ==========
 
 // Clear all responses for an instance and reset submission/reopen info
@@ -532,11 +550,13 @@ async function clearResponsesForInstance(req, res) {
       `DELETE FROM responses WHERE activity_instance_id = ?`,
       [instanceId]
     );
+    await clearCoaching(db, [instanceId]);
 
     // Reset submission + reopen state so instructor can restart
     await db.query(
 	      `UPDATE activity_instances
 	   SET submitted_at      = NULL,
+	       activity_version_id = NULL,
 	       graded_at         = NULL,
 	       review_complete   = 0,
 	       reviewed_at       = NULL,
@@ -594,10 +614,7 @@ async function resetPracticeAttempt(req, res) {
   try {
     await ensureAssignmentDueSchema();
     const [[inst]] = await conn.query(
-      `SELECT ai.course_id AS courseId, a.sheet_url, a.source_type, a.content_text, a.is_test
-         FROM activity_instances ai
-         JOIN pogil_activities a ON ai.activity_id = a.id
-        WHERE ai.id = ?`,
+      `SELECT ai.course_id AS courseId, ${RUN_SOURCE} FROM ${RUN_SOURCE_FROM} WHERE ai.id = ?`,
       [instanceId]
     );
     if (!inst) return res.status(404).json({ error: 'Activity instance not found' });
@@ -630,6 +647,7 @@ async function resetPracticeAttempt(req, res) {
     await conn.query(
       `UPDATE activity_instances
           SET submitted_at    = NULL,
+              activity_version_id = NULL,
               submitted_late  = 0,
               graded_at       = NULL,
               review_complete = 0,
@@ -840,23 +858,20 @@ async function deleteActivityInstance(req, res) {
 async function getParsedActivityDoc(req, res) {
   const { instanceId } = req.params;
   try {
-    const [rows] = await db.query(`
-      SELECT a.id, a.sheet_url, a.source_type, a.content_text, a.is_test
-      FROM activity_instances ai
-      JOIN pogil_activities a ON ai.activity_id = a.id
-      WHERE ai.id = ?
-    `, [instanceId]);
-
-    if (!rows.length) {
+    const closed = !isStaff(req.user) && await runClosedReason(db, instanceId, { questions: true });
+    if (closed) return res.status(403).json(closed);
+    // A student opening the run settles which version the group works on.
+    const load = req.user?.role === 'student' ? openRunSource : loadRunSource;
+    const source = await load(db, instanceId);
+    if (!source) {
       return res.status(404).json({ error: 'Activity source not found' });
     }
 
-    const activity = rows[0];
-    let lines = await loadActivitySourceLines(activity);
+    let { lines } = source;
     const elevatedRole = ['creator', 'instructor', 'root'].includes(
       String(req.user?.role || '').toLowerCase()
     );
-    if (Number(activity?.is_test) === 1 && !elevatedRole) {
+    if (Number(source.run.is_test) === 1 && !elevatedRole) {
       lines = redactMultipleChoiceAnswers(lines);
     }
 
@@ -920,8 +935,8 @@ async function ensureDemoInstance(req, res) {
     }
 
     const activityType = await inferActivityTypeFromActivity(activityRow);
-    if (activityType !== 'demo' && activityType !== 'playground') {
-      return res.status(400).json({ error: 'This activity is not a demo or playground.' });
+    if (activityType !== 'demo') {
+      return res.status(400).json({ error: 'This activity is not a demo.' });
     }
 
     if (userRole === 'student') {
@@ -935,6 +950,8 @@ async function ensureDemoInstance(req, res) {
       if (!enrollment) {
         return res.status(403).json({ error: 'Student is not enrolled in this course.' });
       }
+      const closed = closedReason(await classItem(conn, courseId, activityId));
+      if (closed) return res.status(403).json(closed);
     }
 
     const [[existing]] = await conn.query(
@@ -1164,9 +1181,12 @@ async function getActivityInstanceById(req, res) {
       return res.status(404).json({ error: 'Instance not found' });
     }
 
-    if (instance.hidden && req.user?.role === 'student') {
-      return res.status(403).json({ error: 'This activity is currently hidden.' });
-    }
+    const student = !isStaff(req.user);
+    const closed = student && await runClosedReason(db, id);
+    if (closed) return res.status(403).json(closed);
+
+    // The linked Google Doc holds the questions and the answer key.
+    if (student) delete instance.sheet_url;
 
     // Strip the raw code from student responses; expose only a boolean.
     // Professors (instructor/admin) see the actual code so they can display it.
@@ -1180,10 +1200,8 @@ async function getActivityInstanceById(req, res) {
     }
 
     const [[activitySource]] = await db.query(
-      `SELECT source_type, content_text, sheet_url
-       FROM pogil_activities
-       WHERE id = ?`,
-      [instance.activity_id]
+      `SELECT ${RUN_SOURCE} FROM ${RUN_SOURCE_FROM} WHERE ai.id = ?`,
+      [id]
     );
 
     if (activitySource) {
@@ -1198,7 +1216,9 @@ async function getActivityInstanceById(req, res) {
       }
     }
 
-
+    // The page counts down by this clock, not by the student's. Read last, so
+    // that it is right when the answer arrives.
+    instance.server_now = Date.now();
     res.json(instance);
   } catch (err) {
     console.error('❌ Failed to fetch activity instance:', err);
@@ -1719,7 +1739,10 @@ async function setupMultipleGroupInstances(req, res) {
       }
     }
 
-    let assignmentDueForDb = null;
+    // Not mentioned: due when the class's settings say.
+    let assignmentDueForDb = isAssignment && assignmentDueAt === undefined
+      ? (await classItem(conn, courseId, activityId)).due_at
+      : null;
     if (isAssignment && assignmentDueAt) {
       const due = new Date(assignmentDueAt);
       if (Number.isNaN(due.getTime())) {
@@ -1833,6 +1856,9 @@ async function setupMultipleGroupInstances(req, res) {
       }
     }
 
+    if (isTest) await storeItem(conn, courseId, activityId, { opens_at: testStartForDb, minutes: effectiveDuration });
+    else if (isAssignment) await storeItem(conn, courseId, activityId, { due_at: assignmentDueForDb });
+
     await conn.commit();
     for (const [instanceId, studentId] of setupTurns) {
       recordTurnChange(req, instanceId, null, studentId, TURN_REASONS.GROUP_SETUP);
@@ -1886,6 +1912,7 @@ async function submitGroupResponses(req, res) {
     : 1;
   const forceOverride = !!req.body?.forceOverride;
   if (await rejectIfEnded(instanceId, res)) return;
+  if (await rejectBeforeStart(req, res, instanceId)) return;
 
   const attempt = req.body?.attempt || {};
   const submissionString = String(attempt?.submissionString || '');
@@ -1934,6 +1961,8 @@ async function submitGroupResponses(req, res) {
     const latestByQid = new Map(
       latestRows.map((row) => [String(row.question_id || '').trim(), String(row.response ?? '')])
     );
+
+    const groupIsComplete = normalizeStatus(latestByQid.get(`${groupNum}state`)) === 'complete';
 
     const submittedStatusEntries = Object.entries(answers).filter(([qidRaw]) => {
       const qid = String(qidRaw || '').trim();
@@ -1984,7 +2013,8 @@ async function submitGroupResponses(req, res) {
         isFinalAiFeedbackEntry(qid, baseQid)
       );
 
-      if (isAcceptedQuestionState(latestByQid, baseQid)) {
+      // An accepted answer can still be improved until the group has gone on.
+      if (groupIsComplete && isAcceptedQuestionState(latestByQid, baseQid)) {
         payloadEntries.push(...finalFeedbackEntries);
         continue;
       }
@@ -2086,9 +2116,8 @@ async function submitGroupResponses(req, res) {
     // ---- 4) Recompute cached progress from DB state ----
     const [[meta]] = await conn.query(
       `SELECT ai.total_groups, ai.completed_groups, ai.active_rotation_mode,
-              a.sheet_url, a.source_type, a.content_text
-       FROM activity_instances ai
-       JOIN pogil_activities a ON a.id = ai.activity_id
+              ${RUN_SOURCE}
+       FROM ${RUN_SOURCE_FROM}
        WHERE ai.id = ?`,
       [instanceId]
     );
@@ -2644,7 +2673,8 @@ async function setActiveRotationModeForActivity(req, res) {
     const [result] = await db.query(
       `UPDATE activity_instances
        SET active_rotation_mode = ?
-       WHERE course_id = ? AND activity_id = ?`,
+       WHERE course_id = ? AND activity_id = ?
+         AND COALESCE(active_rotation_mode, '') <> 'sandbox'`,
       [mode, courseId, activityId]
     );
 
@@ -2710,10 +2740,7 @@ async function refreshTotalGroups(req, res) {
   try {
     // 1) Look up the activity source for this instance
     const [[row]] = await db.query(
-      `SELECT ai.activity_id, a.sheet_url, a.source_type, a.content_text, a.is_test
-       FROM activity_instances ai
-       JOIN pogil_activities a ON ai.activity_id = a.id
-       WHERE ai.id = ?`,
+      `SELECT ai.activity_id, ${RUN_SOURCE} FROM ${RUN_SOURCE_FROM} WHERE ai.id = ?`,
       [instanceId]
     );
 
@@ -2783,6 +2810,10 @@ async function updateTestSettings(req, res) {
        WHERE id = ?`,
       [startForDb, minutes, instanceId]
     );
+    // A page waiting for the start counts down to the new one.
+    global.emitInstanceState?.(Number(instanceId), {
+      test_start_at: startForDb, test_duration_minutes: minutes, test_reopen_until: null,
+    });
 
     return res.json({ ok: true });
   } catch (err) {
@@ -2922,10 +2953,7 @@ async function updateAssignmentDueAt(req, res) {
 // Helper: flatten Google doc into trimmed lines (same as you already do)
 async function loadTestQuestionsForInstance(instanceId) {
   const [[row]] = await db.query(
-    `SELECT ai.activity_id, a.sheet_url, a.source_type, a.content_text
-     FROM activity_instances ai
-     JOIN pogil_activities a ON ai.activity_id = a.id
-     WHERE ai.id = ?`,
+    `SELECT ai.activity_id, ${RUN_SOURCE} FROM ${RUN_SOURCE_FROM} WHERE ai.id = ?`,
     [instanceId]
   );
 
@@ -3100,6 +3128,7 @@ async function submitTest(req, res) {
     const ok = role === 'instructor' || role === 'root' || role === 'creator';
     if (!ok) return res.status(403).json({ error: 'Forbidden (regrade requires instructor)' });
   }
+  if (await rejectBeforeStart(req, res, instanceId)) return;
 
   const lockName = `submitTest:${instanceId}`;
   await ensureAssignmentDueSchema();
@@ -3136,10 +3165,7 @@ async function submitTest(req, res) {
     }
 
     const [[sourceRow]] = await conn.query(
-      `SELECT a.sheet_url, a.source_type, a.content_text, a.is_test
-         FROM activity_instances ai
-         JOIN pogil_activities a ON ai.activity_id = a.id
-        WHERE ai.id = ?`,
+      `SELECT ${RUN_SOURCE} FROM ${RUN_SOURCE_FROM} WHERE ai.id = ?`,
       [instanceId]
     );
     const sourceLines = sourceRow ? await loadActivitySourceLines(sourceRow) : [];
@@ -3421,6 +3447,7 @@ async function submitTest(req, res) {
             selected: selectedChoice,
             correctAnswer: fullCredit,
             practice: practiceContext,
+            instanceId: Number(instanceId),
           });
           if (hint) responseFeedback = hint;
         }
@@ -3846,8 +3873,8 @@ async function reopenEndedInstance(req, res) {
       [instanceId]
     );
     if (!inst) return res.status(404).json({ error: 'Activity instance not found' });
-    const allowed = await filterAccessibleCourses(db, req.user, [inst.courseId]);
-    if (!allowed.length) return res.status(403).json({ error: 'No access to this course' });
+    const allowed = req.user.course_role || (await filterAccessibleCourses(db, req.user, [inst.courseId])).length;
+    if (!allowed) return res.status(403).json({ error: 'No access to this course' });
     if (!inst.ended_at) return res.json({ ok: true, reopened: false });
 
     // Record the reopen before clearing ended_at: the auto-end timer reads

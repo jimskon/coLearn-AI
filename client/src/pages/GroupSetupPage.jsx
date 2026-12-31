@@ -4,6 +4,8 @@ import React, { useEffect, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { Container, Row, Col, Button, Form, Card } from 'react-bootstrap';
 import { API_BASE_URL } from '../config';
+import AiModelBar from '../components/AiModelBar';
+import useAiModel from '../hooks/useAiModel';
 import { normalizeDbDatetime, utcToLocalInputValue, formatLocalDateTime } from '../utils/time';
 
 
@@ -33,6 +35,7 @@ export default function GroupSetupPage() {
 
   const [activities, setActivities] = useState([]);
   const [cloneFromActivityId, setCloneFromActivityId] = useState('');
+  const ai = useAiModel(courseId, activityId, { enabled: !isTest && !isAssignment });
   const isIndividualLabSetup = isAssignment && groupSize === 1 && !useRoles;
 
 
@@ -83,6 +86,18 @@ export default function GroupSetupPage() {
         setSelected(defaultSelected);
       })
       .catch(err => console.error('❌ Failed to load students:', err));
+  }, [courseId, activityId]);
+
+  // Start from what the class's schedule says.
+  useEffect(() => {
+    fetch(`${API_BASE_URL}/api/courses/${courseId}/activities/${activityId}/settings`, { credentials: 'include' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((item) => {
+        if (item?.opens_at) setTestStartAt((now) => now || utcToLocalInputValue(item.opens_at));
+        if (item?.minutes) setTestDurationMinutes(item.minutes);
+        if (item?.due_at) setAssignmentDueAt((now) => now || utcToLocalInputValue(item.due_at));
+      })
+      .catch(() => {});
   }, [courseId, activityId]);
 
   // Instance name, shown under the heading.
@@ -372,6 +387,17 @@ export default function GroupSetupPage() {
         </p>
       )}
 
+
+      {!isTest && !isAssignment && ai.data ? (
+        <div className="mb-3">
+          <AiModelBar ai={ai} />
+          {ai.data.canChange ? (
+            <div className="small text-muted mt-1">
+              Gives groups their feedback in this activity. You can change it during class on View Groups.
+            </div>
+          ) : null}
+        </div>
+      ) : null}
 
       {!isAssignment && (
         <>

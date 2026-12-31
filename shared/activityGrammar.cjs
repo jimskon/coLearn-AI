@@ -89,14 +89,9 @@
   // Question-scope tags the visual editor's inspector owns: it strips these from
   // the body and re-emits them from its own state. Everything else in a question
   // body must be preserved verbatim.
-  // `aimode` is deliberately *not* inspector-managed yet. It is valid markup
-  // and must therefore survive a visual-editor edit verbatim, but the current
-  // inspector has no dedicated control for it. Adding it to this list before
-  // that control exists would cause the serializer to remove it.
-  // `questiontype` (research category) is not in this list either: the
-  // serializer handles it separately, keeping the original line verbatim (even
-  // an unknown value) unless the inspector's Question Type control changes it.
-  // `cognitivetag` (research tag) has no inspector control: kept verbatim.
+  // `aimode`, `questiontype` and `cognitivetag` are not in this list although
+  // they have controls: the serializer keeps the original line verbatim (even
+  // an unknown value) unless the control for it is changed.
   const MANAGED_QUESTION_TAGS = SINGLETONS.question.filter(
     (tag) => tag !== 'aimode' && tag !== 'questiontype' && tag !== 'cognitivetag'
   );
@@ -124,7 +119,7 @@
   // the AI's instructions cannot drift apart on what is allowed.
   // ---------------------------------------------------------------------------
   const ENUMS = {
-    mode: ['group', 'test', 'assignment', 'practice', 'demo', 'playground'],
+    mode: ['group', 'test', 'assignment', 'practice', 'demo'],
     scoreType: ['response', 'code', 'output'],
     responsemode: ['questions'],
     // Optional research category for a question. Absent = 'unknown'.
@@ -140,13 +135,13 @@
   // Comma-separated AI-evaluation flags. `aimode` may occur once in the
   // activity preamble and once in an individual question. A question value
   // overrides the activity value. When neither is supplied, these defaults
-  // apply: no positive accepted-answer message and normal evaluation
+  // apply: praise for well-reasoned answers and normal evaluation
   // strictness. Additional flags may be added without changing the markup
   // form.
   const COMMA_LIST_VALUES = {
     aimode: {
       values: ['positive', 'no-positive', 'brief', 'lenient'],
-      default: ['no-positive'],
+      default: ['positive'],
       scopes: ['root', 'question'],
     },
   };
@@ -301,6 +296,16 @@
     return allTags().has(name);
   }
 
+  // Older spellings of a mode. Activities written with them keep working.
+  const MODE_ALIASES = { normal: 'group', playground: 'demo' };
+
+  /** The mode an authored \mode{...} value stands for, or null when there is none like it. */
+  function canonicalMode(rawMode) {
+    const mode = String(rawMode || '').trim().toLowerCase();
+    const known = Object.hasOwn(MODE_ALIASES, mode) ? MODE_ALIASES[mode] : mode;
+    return ENUMS.mode.includes(known) ? known : null;
+  }
+
   return {
     VERSION,
 
@@ -311,6 +316,7 @@
     MANAGED_QUESTION_TAGS,
     INLINE_TAGS,
     ENUMS,
+    canonicalMode,
     COMMA_LIST_VALUES,
 
     // Code blocks

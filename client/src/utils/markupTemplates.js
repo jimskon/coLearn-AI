@@ -28,7 +28,7 @@ export function generatePreamble(values) {
   if (v.studentLevel)   lines.push(`\\studentlevel{${v.studentLevel}}`);
   if (v.activityContext) lines.push(`\\activitycontext{${v.activityContext}}`);
   if (v.aiCodeGuidance) lines.push(`\\aicodeguidance{${v.aiCodeGuidance}}`);
-  if (v.aiMode && v.aiMode !== 'no-positive')
+  if (v.aiMode && v.aiMode !== 'positive')
     lines.push(`\\aimode{${v.aiMode}}`);
   if (v.language)       lines.push(`\\language{${v.language}}`);
 
@@ -125,7 +125,7 @@ export function generateQuestion(values) {
   const v = values || {};
   const lines = [`\\question{${v.prompt || ''}}`];
 
-  if (v.aiMode && v.aiMode !== 'no-positive') {
+  if (v.aiMode) {
     lines.push(`\\aimode{${v.aiMode}}`);
   }
 

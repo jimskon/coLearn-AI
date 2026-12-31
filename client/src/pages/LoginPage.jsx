@@ -30,7 +30,7 @@ export default function LoginPage() {
         const requestedDestination = new URLSearchParams(location.search).get('next') || '';
         const safeDestination = requestedDestination.startsWith('/') && !requestedDestination.startsWith('//')
           ? requestedDestination
-          : '/dashboard';
+          : '/classes?open=last';
         navigate(safeDestination, { replace: true });
       } else {
         setError(data.error || "Login failed.");

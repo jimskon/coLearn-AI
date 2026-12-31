@@ -45,8 +45,9 @@ test('generatePreamble emits retries when 0', () => {
   assert.ok(out.includes('\\retries{0}'));
 });
 
-test('generatePreamble suppresses default aiMode (no-positive)', () => {
-  const out = generatePreamble({ aiMode: 'no-positive' });
+test('generatePreamble suppresses default aiMode (positive)', () => {
+  assert.ok(generatePreamble({ aiMode: 'no-positive' }).includes('\\aimode{no-positive}'));
+  const out = generatePreamble({ aiMode: 'positive' });
   assert.ok(!out.includes('\\aimode{'));
 });
 
@@ -282,9 +283,10 @@ test('generateQuestion emits score block when provided', () => {
   assert.ok(out.includes('\\endscore'));
 });
 
-test('generateQuestion suppresses default aiMode (no-positive)', () => {
-  const out = generateQuestion({ prompt: 'Q', responseType: 'none', aiMode: 'no-positive' });
+test('generateQuestion writes an aiMode only when the question has its own', () => {
+  const out = generateQuestion({ prompt: 'Q', responseType: 'none', aiMode: '' });
   assert.ok(!out.includes('\\aimode{'));
+  assert.ok(generateQuestion({ prompt: 'Q', responseType: 'none', aiMode: 'no-positive' }).includes('\\aimode{no-positive}'));
 });
 
 test('generateQuestion emits non-default aiMode', () => {

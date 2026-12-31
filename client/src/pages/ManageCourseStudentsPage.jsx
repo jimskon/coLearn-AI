@@ -4,6 +4,7 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { Alert, Table, Button, Container, Form, Row, Col, Card } from 'react-bootstrap';
 import { API_BASE_URL } from '../config';
 import { useUser } from '../context/UserContext';
+import TeachingStaff from './classes/TeachingStaff';
 
 const CSV_EXAMPLE = `name,email,password
 Jane Smith,jsmith@example.edu,Blue-Kite-42
@@ -73,9 +74,10 @@ const STATUS_LABELS = {
     already_enrolled: 'Already enrolled',
     invalid: 'Invalid',
     duplicate: 'Duplicate in file',
+    staff: 'Helps teach this class',
 };
 
-export default function ManageCourseStudentsPage() {
+export default function ManageCourseStudentsPage({ embedded = false }) {
     const { courseId } = useParams();
     const { user } = useUser();
     const [students, setStudents] = useState([]);
@@ -94,16 +96,16 @@ export default function ManageCourseStudentsPage() {
     const [bulkResults, setBulkResults] = useState(null);
 
     useEffect(() => {
-        fetch(`${API_BASE_URL}/api/courses/${courseId}/info`)
+        fetch(`${API_BASE_URL}/api/courses/${courseId}/info`, { credentials: 'include' })
             .then((res) => res.json())
             .then(setCourseInfo)
             .catch((err) => console.error("Failed to load course info", err));
     }, [courseId]);
 
     const loadStudents = () =>
-        fetch(`${API_BASE_URL}/api/courses/${courseId}/students`)
+        fetch(`${API_BASE_URL}/api/courses/${courseId}/students`, { credentials: 'include' })
             .then((res) => res.json())
-            .then(setStudents)
+            .then((data) => setStudents(Array.isArray(data) ? data.filter((s) => s.role === 'student') : [])) // instructors: TeachingStaff
             .catch(err => console.error("Failed to load students:", err));
 
     useEffect(() => { loadStudents(); }, [courseId]);
@@ -111,6 +113,7 @@ export default function ManageCourseStudentsPage() {
     const handleRemove = async (studentId) => {
         if (!window.confirm("Remove this user from the instance?")) return;
         await fetch(`${API_BASE_URL}/api/courses/${courseId}/unenroll/${studentId}`, {
+            credentials: 'include',
             method: "DELETE",
         });
         setStudents(students.filter(s => s.id !== studentId));
@@ -121,6 +124,7 @@ export default function ManageCourseStudentsPage() {
         setMessage(null);
         try {
             const res = await fetch(`${API_BASE_URL}/api/courses/${courseId}/students`, {
+                credentials: 'include',
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ students: list }),
@@ -189,11 +193,12 @@ export default function ManageCourseStudentsPage() {
 
     if (!user || !courseInfo) return <Container className="mt-4">Loading...</Container>;
 
-    const canEdit = user.role === 'root' || user.role === 'creator' || user.id === courseInfo.instructor_id;
+    const canEdit = Boolean(courseInfo.can_edit);
     const editDisabled = isDemoInstructor || busy;
 
     return (
         <Container className="mt-4">
+            <TeachingStaff courseId={courseId} onChanged={loadStudents} />
             <h3>Students in {courseInfo?.name || "..."}</h3>
             {isDemoInstructor ? (
               <Alert variant="info" className="mb-3">
@@ -203,7 +208,7 @@ export default function ManageCourseStudentsPage() {
             <Table striped bordered hover>
                 <thead>
                     <tr>
-                        <th>Name</th><th>Email</th><th>Role</th>
+                        <th>Name</th><th>Email</th>
                         {canEdit && <th>Actions</th>}
                     </tr>
                 </thead>
@@ -212,7 +217,6 @@ export default function ManageCourseStudentsPage() {
                         <tr key={s.id}>
                             <td>{s.name}</td>
                             <td>{s.email}</td>
-                            <td>{s.role}</td>
                             {canEdit && (
                                 <td>
                                     <Button
@@ -229,7 +233,7 @@ export default function ManageCourseStudentsPage() {
                         </tr>
                     ))}
                     {students.length === 0 && (
-                        <tr><td colSpan={canEdit ? 4 : 3} className="text-muted">No students yet.</td></tr>
+                        <tr><td colSpan={canEdit ? 3 : 2} className="text-muted">No students yet.</td></tr>
                     )}
                 </tbody>
             </Table>
@@ -332,7 +336,7 @@ export default function ManageCourseStudentsPage() {
                 </>
             )}
 
-            <Button variant="secondary" onClick={() => navigate(-1)}>Back</Button>
+            {!embedded && <Button variant="secondary" onClick={() => navigate(-1)}>Back</Button>}
         </Container>
     );
 }

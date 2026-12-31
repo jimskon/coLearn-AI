@@ -20,7 +20,7 @@ export default function AdminUsersPage() {
     if (user?.role !== 'root') {
       navigate('/dashboard');
     } else {
-	fetch(`${API_BASE_URL}/api/users/admin/users`)
+	fetch(`${API_BASE_URL}/api/users/admin/users`, { credentials: 'include' })
 	    .then(res => res.json())
 	    .then(data => {
 		console.log(" Fetched users:", data);

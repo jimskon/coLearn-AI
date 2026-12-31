@@ -67,7 +67,7 @@ function extractPreambleValues(sourceLines, meta) {
     studentLevel: get('studentlevel'),
     activityContext: get('activitycontext'),
     aiCodeGuidance: get('aicodeguidance'),
-    aiMode: meta.aiMode || 'no-positive',
+    aiMode: meta.aiMode || 'positive',
     language: get('language'),
     retries: get('retries'),
   };
@@ -361,14 +361,14 @@ export function parseRawPreamble(sourceLines) {
   return {
     title: get('title'),
     name: get('name'),
-    mode: hasMode('test') ? 'test' : hasMode('demo') ? 'demo'
+    mode: hasMode('test') ? 'test' : hasMode('demo') || hasMode('playground') ? 'demo'
         : hasMode('assignment') ? 'assignment'
         : hasMode('practice') ? 'practice' : 'group',
     retries: get('retries'),
     studentLevel: get('studentlevel'),
     activityContext: get('activitycontext'),
     aiCodeGuidance: get('aicodeguidance'),
-    aiMode: get('aimode') || 'no-positive',
+    aiMode: get('aimode') || 'positive',
     language: get('language'),
   };
 }

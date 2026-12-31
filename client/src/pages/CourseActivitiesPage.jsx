@@ -9,7 +9,6 @@ const TYPE_LABELS = {
   group: 'Group',
   test: 'Test',
   demo: 'Demo',
-  playground: 'Playground',
   assignment: 'Assignment',
   practice: 'Practice',
 };
@@ -18,7 +17,6 @@ const TYPE_BADGE_VARIANTS = {
   group: 'secondary',
   test: 'warning',
   demo: 'info',
-  playground: 'info',
   assignment: 'success',
   practice: 'primary',
 };
@@ -94,12 +92,10 @@ export default function CourseActivitiesPage() {
       || (activity.is_test === 1 ? 'test' : 'group');
     const isTest = activityType === 'test';
     const isDemo = activityType === 'demo';
-    const isPlayground = activityType === 'playground';
-    const isDemoLike = isDemo || isPlayground;
-    const isDemoClassGroup = isDemoClass && !isTest && !isDemoLike;
+    const isDemoClassGroup = isDemoClass && !isTest && !isDemo;
     let instanceId = activity.instance_id;
 
-    if (isDemoLike) {
+    if (isDemo) {
       try {
         instanceId = await ensureDemoInstance(activity);
         setActivities((prev) =>
@@ -151,7 +147,7 @@ export default function CourseActivitiesPage() {
     const path = isInstructor
       ? (isTest
         ? `/test-setup/${courseId}/${activityId}`   // ✅ tests go here
-        : isDemoLike
+        : isDemo
           ? `/run/${instanceId}`
           : `/view-groups/${courseId}/${activityId}` // groups + setup unified
       )
@@ -244,11 +240,9 @@ export default function CourseActivitiesPage() {
               const displayType = activity.authored_mode || activityType;
               const isTest = activityType === 'test';
               const isDemo = activityType === 'demo';
-              const isPlayground = activityType === 'playground';
-              const isDemoLike = isDemo || isPlayground;
-              const isDemoClassGroup = isDemoClass && !isTest && !isDemoLike;
-              const setupLabel = isDemoLike ? (isPlayground ? 'Open Playground' : 'Open Demo') : isDemoClassGroup ? 'Live Groups' : 'Setup Groups';
-              const viewLabel = isDemoLike ? (isPlayground ? 'View Playground' : 'View Demo') : 'View Groups';
+              const isDemoClassGroup = isDemoClass && !isTest && !isDemo;
+              const setupLabel = isDemo ? 'Open Demo' : isDemoClassGroup ? 'Live Groups' : 'Setup Groups';
+              const viewLabel = isDemo ? 'View Demo' : 'View Groups';
               const typeLabel = TYPE_LABELS[displayType] || TYPE_LABELS[activityType] || 'Group';
               const typeVariant = TYPE_BADGE_VARIANTS[displayType] || TYPE_BADGE_VARIANTS[activityType] || 'secondary';
 
@@ -261,15 +255,15 @@ export default function CourseActivitiesPage() {
                     </div>
                   </td>
                   <td>
-                    {user?.role === 'student' && (activity.instance_id || isDemoLike || isDemoClassGroup) && !activity.hidden ? (
+                    {user?.role === 'student' && (activity.instance_id || isDemo || isDemoClassGroup) && !activity.hidden ? (
 
                       (() => {
                         const status = activity.student_status;
 
-                        let label = isDemoLike ? (isPlayground ? 'Open Playground' : 'Open Demo') : isDemoClassGroup ? 'Join Demo Group' : 'Start';
+                        let label = isDemo ? 'Open Demo' : isDemoClassGroup ? 'Join Demo Group' : 'Start';
                         let variant = 'success';
 
-                        if (isDemoLike) {
+                        if (isDemo) {
                           variant = 'secondary';
                         } else if (status === 'in_progress') {
                           label = 'Resume';
@@ -290,7 +284,7 @@ export default function CourseActivitiesPage() {
                             >
                               {label}
                             </Button>
-                            {status === 'ended' && !isDemoLike ? (
+                            {status === 'ended' && !isDemo ? (
                               <div className="small text-muted mt-1">Ended – incomplete</div>
                             ) : null}
                           </>
@@ -341,7 +335,7 @@ export default function CourseActivitiesPage() {
                               <Button
                                 variant="secondary"
                                 onClick={() =>
-                                  isDemoLike
+                                  isDemo
                                     ? handleDoActivity(activity, true)
                                     : navigate(`/view-groups/${courseId}/${activity.activity_id}`, {
                                         state: { courseName },

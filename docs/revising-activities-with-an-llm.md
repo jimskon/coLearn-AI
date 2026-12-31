@@ -62,6 +62,10 @@ defines appears in the briefing, so the two cannot drift apart quietly.
 - **"Resolve parser errors before accepting this proposal."** The revision does
   not parse. The preview shows where. Usually a dropped `\endquestion` or an
   invented tag — paste the error back to the model and ask it to fix it.
+- **"It dropped the question names."** Every question carries a name,
+  `\question[2a]{...}`, that keeps students' answers attached. The model returned
+  the activity without them. Ask for it again with every name exactly as it was.
+  Questions the model adds have no name; the editor gives them one.
 - **A removal list you did not expect.** The model dropped something. Ask it to
   return the document again with that content restored, rather than accepting
   and re-adding by hand; the list tells you exactly what to name.
@@ -70,10 +74,13 @@ defines appears in the briefing, so the two cannot drift apart quietly.
   you can select and copy the markup yourself — but you then only have the
   activity, not the briefing.
 
-## Advanced settings
+## Settings without an LLM
 
-The **Advanced** dialog's *Apply to Draft* used to route through the same
-whole-activity AI revision — risking the entire document to change two lines.
-It now edits the `\language{}` and `\retries{}` headers directly. Difficulty and
-info boxes remain generation-time hints; they guide a new draft and have no
-markup to apply to an existing one.
+Single settings need neither an LLM nor the tags by heart. **Activity settings**,
+at the top of the editor, holds those of the whole activity; the panel beside a
+selected question or question group holds the rest. Each shows the tag it writes,
+and only the lines of a changed setting are touched. See "Setting tags in the
+editor" in `MarkUp.md`.
+
+Difficulty and info boxes are hints for a new AI draft. They are on the Create
+Activity form and have no tag.

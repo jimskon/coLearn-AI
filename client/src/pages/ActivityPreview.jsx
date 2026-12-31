@@ -7,19 +7,13 @@ import 'prismjs/themes/prism.css';
 import 'prismjs/components/prism-python';
 import { parseSheetToBlocks, renderBlocks } from '../utils/parseSheet';
 import { API_BASE_URL } from '../config';
+import { useUser } from '../context/UserContext';
+import activityGrammar from '../../../shared/activityGrammar.cjs';
 import useRuntimeFeatures from '../hooks/useRuntimeFeatures';
 import { createInfoBubbleSession } from '../utils/infoBubbleSession';
 import { formatLocalDateTime } from '../utils/time';
 
-function normalizeAuthoredMode(rawMode) {
-  const mode = String(rawMode || '').trim().toLowerCase();
-  if (mode === 'test') return 'test';
-  if (mode === 'demo' || mode === 'playground') return mode;
-  if (mode === 'assignment') return 'assignment';
-  if (mode === 'practice') return 'practice';
-  if (mode === 'group' || mode === 'normal') return 'group';
-  return null;
-}
+const { canonicalMode } = activityGrammar;
 
 function inferAuthoredModeFromLines(lines = [], fallbackIsTest = false) {
   let sawLegacyTest = false;
@@ -35,7 +29,7 @@ function inferAuthoredModeFromLines(lines = [], fallbackIsTest = false) {
 
     const modeMatch = trimmed.match(/^\\mode\{([\s\S]*?)\}$/i);
     if (modeMatch) {
-      const normalized = normalizeAuthoredMode(modeMatch[1]);
+      const normalized = canonicalMode(modeMatch[1]);
       if (normalized) return normalized;
     }
   }
@@ -59,6 +53,7 @@ export default function ActivityPreview() {
   const [sourceLines, setSourceLines] = useState([]);
   const [fileContents, setFileContents] = useState({});
   const [skulptLoaded, setSkulptLoaded] = useState(false);
+  const canSandbox = useUser().user?.role !== 'student'; // someone who helps teach may only read
   const [sandboxBusy, setSandboxBusy] = useState(false);
   const [sandboxError, setSandboxError] = useState('');
   const infoBubbleSessionRef = useRef(createInfoBubbleSession());
@@ -302,13 +297,13 @@ export default function ActivityPreview() {
       <div className="d-flex justify-content-between align-items-center mt-2 mb-2">
         <h2 className="mb-0">Preview: {activity?.title}</h2>
         <div className="d-flex gap-2">
-          <Button
+          {canSandbox && <Button
             variant="outline-primary"
             onClick={openSandbox}
             disabled={!activity || sandboxBusy}
           >
             {sandboxBusy ? 'Opening...' : 'Sandbox'}
-          </Button>
+          </Button>}
           <Button
             variant="secondary"
             onClick={() => {
@@ -335,7 +330,7 @@ export default function ActivityPreview() {
                   bg={
                     modeValue === 'test'
                       ? 'danger'
-                      : modeValue === 'playground' || modeValue === 'assignment'
+                      : modeValue === 'demo' || modeValue === 'assignment'
                         ? 'info'
                         : 'secondary'
                   }

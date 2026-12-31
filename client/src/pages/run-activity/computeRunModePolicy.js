@@ -9,7 +9,7 @@ export default function computeRunModePolicy({
   user,
   activeStudentId,
   activity,
-  isPlaygroundMode = false,
+  isDemoMode = false,
   isTestMode = false,
   isAssignmentMode = false,
 }) {
@@ -40,7 +40,7 @@ export default function computeRunModePolicy({
       (
         isStudentRun &&
         (
-          isPlaygroundMode ||
+          isDemoMode ||
           (isAssignmentMode && isStudent) ||
           (isTestMode && isStudent) ||
           (activeStudentId != null && String(user.id) === String(activeStudentId))

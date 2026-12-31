@@ -572,7 +572,7 @@ export function InlineAiAssistBlock({
 
 // Multi-line \tag{...} commands are joined into single logical lines by the
 // shared joiner, the same one the server's readers use.
-const { collapseBracedCommands } = collapseModule;
+const { collapseWithStarts } = collapseModule;
 
 /**
  * The key a question's answers are stored under: its name. A question written
@@ -848,7 +848,12 @@ export default function FileBlock({
 
 export function parseSheetToBlocks(lines, options = {}) {
   //console.log("🧑‍💻 parseSheetToBlocks invoked");
-  lines = collapseBracedCommands(lines);
+  // A tag written over several lines is read as one, but every line number
+  // reported is the author's: the editor replaces those lines in the source.
+  const sourceLineCount = lines.length;
+  const collapsed = collapseWithStarts(lines);
+  lines = collapsed.lines;
+  const sourceLine = (index) => collapsed.starts[index] + 1;
 
   const issues = [];
   const pushIssue = (severity, line, message, context) => {
@@ -867,21 +872,10 @@ export function parseSheetToBlocks(lines, options = {}) {
   const questionOutline = questionEngine.outlineActivity(lines, { collapsed: true });
   const questionAtLine = new Map(questionOutline.questions.map((q) => [q.line, q]));
   for (const nameIssue of questionOutline.issues.filter((i) => i.kind === 'name')) {
-    pushIssue(nameIssue.level, nameIssue.line, nameIssue.message, lines[nameIssue.line - 1] || null);
+    pushIssue(nameIssue.level, sourceLine(nameIssue.line - 1), nameIssue.message, lines[nameIssue.line - 1] || null);
     issues[issues.length - 1].code = nameIssue.code; // e.g. 'unnamed': the editor offers to name it
   }
-  const normalizeMode = (rawMode) => {
-    const mode = String(rawMode || '').trim().toLowerCase();
-
-    if (mode === 'test') return 'test';
-    if (mode === 'demo') return 'demo';
-    if (mode === 'playground') return 'playground';
-    if (mode === 'assignment') return 'assignment';
-    if (mode === 'practice') return 'practice';
-    if (mode === 'group' || mode === 'normal') return 'group';
-
-    return 'group';
-  };
+  const normalizeMode = (rawMode) => activityGrammar.canonicalMode(rawMode) || 'group';
   let isTest = false;
   const legacyTestNumbering = options.legacyTestNumbering === true;
   // default true unless explicitly set to false
@@ -902,7 +896,7 @@ export function parseSheetToBlocks(lines, options = {}) {
     // would make an unset activity indistinguishable from one that chose
     // English, and the deployment default could never apply.
     language: '',
-    aiMode: 'no-positive',
+    aiMode: 'positive',
   };
   let currentQuestion = null;
   let currentField = 'prompt';
@@ -1078,7 +1072,7 @@ export function parseSheetToBlocks(lines, options = {}) {
 
   for (let idx = 0; idx < lines.length; idx++) {
     const line = lines[idx];
-    const lineNo = idx + 1;
+    const lineNo = sourceLine(idx);
     const trimmed = line.trim();
     // mark this activity as a test
     if (trimmed === '\\test') {
@@ -1627,7 +1621,7 @@ export function parseSheetToBlocks(lines, options = {}) {
         // Keep the authored comma-separated flags intact. The evaluator
         // resolves `positive` / `no-positive`; unknown future flags (such as
         // `brief`) survive parsing rather than becoming visible worksheet text.
-        meta.aiMode = String(content || '').trim() || 'no-positive';
+        meta.aiMode = String(content || '').trim() || 'positive';
         const invalidFlags = unsupportedAiModeFlags(meta.aiMode);
         if (invalidFlags.length) {
           pushIssue(
@@ -1709,8 +1703,7 @@ export function parseSheetToBlocks(lines, options = {}) {
         pushIssue('warn', lineNo, 'Nested \\questiongroup encountered. Did you forget \\endquestiongroup?', line);
       }
 
-      const m = trimmed.match(/\\questiongroup\{([\s\S]+?)\}/);
-      const contentRaw = m ? m[1] : '';
+      const contentRaw = readBracedArg(trimmed, 'questiongroup') || '';
       const content = format(contentRaw.trimStart());
 
       groupNumber++;
@@ -1727,6 +1720,7 @@ export function parseSheetToBlocks(lines, options = {}) {
         groupId: groupNumber,
         previewKey: `group:${groupNumber}`,
         content,
+        written: { title: contentRaw.trim() },
         infos: [],
         retriesRequired: currentGroupRetriesRequired, // ✅ include it
         sourceMeta: {
@@ -1828,7 +1822,7 @@ export function parseSheetToBlocks(lines, options = {}) {
 
       const id = String.fromCharCode(questionLetterCode++);
       const rawClean = raw.trimStart();
-      const engineQuestion = questionAtLine.get(lineNo);
+      const engineQuestion = questionAtLine.get(idx + 1);
 
       currentQuestion = {
         type: 'question',
@@ -1844,6 +1838,7 @@ export function parseSheetToBlocks(lines, options = {}) {
         label: `${id}.`,
         responseId: responseId++,
         prompt: format(rawClean),
+        written: { prompt: rawClean }, // as the author wrote it, for the editor
         responseLines: 1,
         samples: [],
         feedback: [],
@@ -2134,6 +2129,7 @@ export function parseSheetToBlocks(lines, options = {}) {
         guardrail: '',
         contextSources: [],
         inputRows: 4,
+        written: {},
         sourceMeta: {
           aiLine: lineNo,
           modelLine: null,
@@ -2170,6 +2166,7 @@ export function parseSheetToBlocks(lines, options = {}) {
       const titleMatch = trimmed.match(/^\\aititle\{([\s\S]*?)\}\s*$/);
       if (titleMatch) {
         currentAiBlock.title = format(titleMatch[1] || '');
+        currentAiBlock.written.title = titleMatch[1];
         currentAiBlock.sourceMeta.titleLine = lineNo;
         continue;
       }
@@ -2177,6 +2174,7 @@ export function parseSheetToBlocks(lines, options = {}) {
       const promptMatch = trimmed.match(/^\\aiprompt\{([\s\S]*?)\}\s*$/);
       if (promptMatch) {
         currentAiBlock.prompt = format(promptMatch[1] || '');
+        currentAiBlock.written.prompt = promptMatch[1];
         currentAiBlock.sourceMeta.promptLine = lineNo;
         continue;
       }
@@ -2184,6 +2182,7 @@ export function parseSheetToBlocks(lines, options = {}) {
       const guardrailMatch = trimmed.match(/^\\aiguardrail\{([\s\S]*?)\}\s*$/);
       if (guardrailMatch) {
         currentAiBlock.guardrail = format(guardrailMatch[1] || '');
+        currentAiBlock.written.guardrail = guardrailMatch[1];
         currentAiBlock.sourceMeta.guardrailLine = lineNo;
         continue;
       }
@@ -2241,6 +2240,7 @@ export function parseSheetToBlocks(lines, options = {}) {
       const sample = readBracedArg(trimmed, 'sampleresponses');
       if (sample && currentQuestion) {
         currentQuestion.samples.push(format(sample));
+        currentQuestion.written.sample ??= sample;
         currentQuestion.sourceMeta?.sampleLines.push(lineNo);
       }
       continue;
@@ -2249,6 +2249,7 @@ export function parseSheetToBlocks(lines, options = {}) {
       const feedback = readBracedArg(trimmed, 'feedbackprompt');
       if (feedback && currentQuestion) {
         currentQuestion.feedback.push(format(feedback));
+        currentQuestion.written.feedback ??= feedback;
         currentQuestion.sourceMeta?.feedbackLines.push(lineNo);
       }
       continue;
@@ -2259,6 +2260,7 @@ export function parseSheetToBlocks(lines, options = {}) {
         const raw = followup.trim();
         if (raw) {
           currentQuestion.followups.push(format(raw));
+          currentQuestion.written.followup ??= raw;
           currentQuestion.sourceMeta?.followupLines.push(lineNo);
         }
       }
@@ -2380,11 +2382,11 @@ export function parseSheetToBlocks(lines, options = {}) {
   // ✅ report any unclosed structures
   if (currentMultipleChoice) {
     pushIssue('error', openMultipleChoiceLine ?? null, 'Unclosed \\multiplechoice block: missing \\endmultiplechoice at end of document.', null);
-    finalizeMultipleChoice(lines.length);
+    finalizeMultipleChoice(sourceLineCount);
   }
   if (currentDisplayCodeBlock) {
     pushIssue('error', openDisplayCodeLine ?? null, 'Unclosed display-only code block: missing matching end tag at end of document.', null);
-    finalizeDisplayCodeBlock(lines.length);
+    finalizeDisplayCodeBlock(sourceLineCount);
   }
   if (currentQuestion) {
     pushIssue('error', openQuestionLine ?? null, 'Unclosed \\question: missing \\endquestion at end of document.', null);
@@ -2675,9 +2677,6 @@ export function renderBlocks(blocks, options = {}) {
     if (block.type === 'groupIntro') {
       const groupIntroAnchorRef = React.createRef();
       const isSelectedPreviewGroup = runMode === 'preview' && selectedPreviewKey === block.previewKey;
-      const retriesRequired = Number.isFinite(Number(block.retriesRequired))
-        ? Math.max(0, Number(block.retriesRequired))
-        : null;
       return (
         <React.Fragment key={`groupIntro-${index}`}>
           {typeof renderInsertBeforeGroup === 'function' ? renderInsertBeforeGroup(block) : null}
@@ -2703,11 +2702,6 @@ export function renderBlocks(blocks, options = {}) {
             }
           >
             <strong>{block.groupId}. <span dangerouslySetInnerHTML={{ __html: block.content }} /></strong>
-            {retriesRequired != null ? (
-              <span className="ms-2 badge bg-light text-dark border">
-                Retries: {retriesRequired}
-              </span>
-            ) : null}
             {!suppressStudentTestFeedbackUi && renderInfoBubbles(block, 'questiongroup', `groupIntro-${index}`, groupIntroAnchorRef)}
             {runMode === 'preview' && !suppressStudentTestFeedbackUi && renderInfoBubbles(
               block,

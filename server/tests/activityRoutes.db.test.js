@@ -279,7 +279,7 @@ test('getActivitySource returns stored local content without reading Google Docs
     [contentText, activity.id]
   );
 
-  const response = await requestJson(null, `/api/activities/${activity.id}/source`);
+  const response = await requestJson(creator, `/api/activities/${activity.id}/source`);
 
   assert.equal(response.status, 200);
   assert.equal(response.body.activity_id, activity.id);

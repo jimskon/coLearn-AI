@@ -16,7 +16,7 @@ import {
   shouldHideStudentTestSections,
   shouldSuppressStudentTestFeedbackUi,
 } from './run-activity/testModeUi';
-import { keepAsking, testClock } from './run-activity/testStart';
+import { asksForCode, keepAsking, testClock } from './run-activity/testStart';
 import useRunModePolicy from './run-activity/useRunModePolicy';
 import useRunActivityData from './run-activity/useRunActivityData';
 import useRunActivitySync from './run-activity/useRunActivitySync';
@@ -2629,7 +2629,7 @@ function RunActivity({
             {' '}<Alert.Link href="/classes">Back to your classes</Alert.Link>
           </Alert>
         </Container>
-      ) : isStudent && activity?.has_access_code && !codeVerified ? (
+      ) : asksForCode(activity, { isStudent, codeVerified }) ? (
         <Container className="pt-3 mt-2">
           <div className="d-flex justify-content-center align-items-center" style={{minHeight:'50vh'}}>
             <div className="card shadow" style={{maxWidth:420,width:'100%'}}>

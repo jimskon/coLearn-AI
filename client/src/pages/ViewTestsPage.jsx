@@ -313,6 +313,8 @@ console.log('test_start_at raw:', data.groups?.[0]?.test_start_at);
       <Alert variant="info" className="mt-3">
         This page shows the instructor-managed exam attempts. Students only see the exam workspace;
         this roster is for scheduling, reopening, reviewing, and clearing submissions.
+        Students can look at their own test and its score as soon as they submit it. To keep it from
+        them, hide the test on the class page once everyone has finished: nobody can open a hidden test.
       </Alert>
 
       {loading ? (

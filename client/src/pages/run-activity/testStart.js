@@ -47,3 +47,11 @@ export function keepAsking(ask, { delay = askDelay, setTimer = setTimeout, clear
     clearTimer(timer);
   };
 }
+
+/**
+ * Whether the page asks for the access code. It is for taking the test: whoever
+ * handed it in looks at it again without one. A reopened test asks again.
+ */
+export function asksForCode(activity, { isStudent, codeVerified }) {
+  return !!isStudent && !!activity?.has_access_code && !activity.submitted_at && !codeVerified;
+}

@@ -27,20 +27,22 @@ function parseActivityTypes(value) {
   return picked.length ? picked : [...DEFAULT_ACTIVITY_TYPES];
 }
 
-// Keeps only runs of the selected activity types. Runs left out are counted,
-// in total and by type, never dropped silently.
+// Keeps only runs of the selected activity types; surveys cannot be selected.
+// Runs left out are counted, in total and by type, never dropped silently.
 function selectActivityTypes(trace, activityTypes) {
   const allowed = new Set(activityTypes);
   const byType = {};
   let left = 0;
+  let surveys = 0;
   const instances = trace.instances.filter((i) => {
     const type = (i.meta || trace.activities.get(i.activityId))?.activityType || 'group';
     byType[type] = (byType[type] || 0) + 1;
     if (allowed.has(type)) return true;
-    left += 1;
+    if (type === 'survey') surveys += 1;
+    else left += 1;
     return false;
   });
-  return { ...trace, instances, excluded: { ...trace.excluded, activityTypeNotSelected: left }, runsByActivityType: byType };
+  return { ...trace, instances, excluded: { ...trace.excluded, surveys, activityTypeNotSelected: left }, runsByActivityType: byType };
 }
 
 function minutesOption(value, { min, max }, defaultMs) {

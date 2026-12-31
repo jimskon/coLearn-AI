@@ -39,6 +39,7 @@ const EXCLUSION_LABELS = {
   outsideDateRange: 'Runs outside the date range',
   duplicateRows: 'Duplicate trace rows',
   studentsLeftOut: 'Runs with a student left out of the research',
+  surveys: 'Survey activities (not group work)',
   activityTypeNotSelected: 'Runs of activity types not selected',
 };
 

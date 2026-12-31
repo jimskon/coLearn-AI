@@ -22,6 +22,18 @@ const AUDIT_TYPES = [
 // requests don't refetch remote documents.
 const metaCache = new Map();
 
+// A survey asks for opinions and is usually answered alone, so its runs are not
+// group work: \mode{survey}, or a group activity with nothing but survey
+// questions. The live app has no survey mode and runs these as group activities.
+function researchActivityType(lines, questions, { fallbackIsTest = false } = {}) {
+  const type = inferAuthoredModeFromLines(lines, { fallbackIsTest });
+  if (type !== 'group') return type;
+  const list = [...questions.values()];
+  const survey = lines.some((l) => /^\s*\\mode\{\s*survey\s*\}\s*$/i.test(String(l ?? ''))) ||
+    (list.length > 0 && list.every((q) => q.isSurvey));
+  return survey ? 'survey' : 'group';
+}
+
 async function loadMeta(activity) {
   // A saved version never changes; the activity itself is cached per revision.
   const key = activity.version_id
@@ -37,14 +49,15 @@ async function loadMeta(activity) {
   } catch {
     available = false;
   }
+  const found = extractActivityResearchMeta(lines);
   const meta = {
-    ...extractActivityResearchMeta(lines),
+    ...found,
     available: available && lines.length > 0,
     // Full markup, for exports that show students' answers in context.
     sourceText: lines.map((l) => String(l ?? '')).join('\n'),
     // Authored \mode{...}: group (the default), assignment, practice, demo,
-    // or test. Unreadable markup falls back like the live app does.
-    activityType: inferAuthoredModeFromLines(lines, { fallbackIsTest: Number(activity.is_test) === 1 }),
+    // or test; or survey. Unreadable markup falls back like the live app does.
+    activityType: researchActivityType(lines, found.questions, { fallbackIsTest: Number(activity.is_test) === 1 }),
   };
   metaCache.set(key, meta);
   return meta;
@@ -267,4 +280,4 @@ async function loadResearchTrace(db, { courseIds, from = null, to = null, activi
   };
 }
 
-module.exports = { loadResearchTrace, loadMeta, loadVersions, atVersion, RESEARCH_KEY_REGEXP };
+module.exports = { loadResearchTrace, loadMeta, researchActivityType, loadVersions, atVersion, RESEARCH_KEY_REGEXP };

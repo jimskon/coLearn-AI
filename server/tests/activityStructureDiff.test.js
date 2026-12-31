@@ -179,3 +179,10 @@ test('an empty proposal is reported as losing everything, not as no change', () 
   assert.equal(diff.counts.after.questions, 0);
   assert.equal(diff.removals.filter((r) => r.kind === 'question').length, 3);
 });
+
+test('a rubric written in braces hides nothing that follows it', () => {
+  const inBraces = ACTIVITY.replace(
+    '\\score{5,response}\nFull marks for the exact output.\n\\endscore', '\\score{5,response}{Full marks for the exact output.}');
+  assert.notEqual(inBraces, ACTIVITY);
+  assert.equal(diffActivityStructure(ACTIVITY, inBraces).hasRemovals, false);
+});

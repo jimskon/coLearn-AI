@@ -1,3 +1,5 @@
+import activityGrammar from '../../../shared/activityGrammar.cjs';
+
 const SUPPORTED_SCORE_TYPES = new Set(['response', 'code', 'output']);
 
 export function normalizeScoreType(rawType = '') {
@@ -8,22 +10,10 @@ export function isSupportedScoreType(rawType = '') {
   return SUPPORTED_SCORE_TYPES.has(normalizeScoreType(rawType));
 }
 
+/** `rubric` is null while the block is still open (see scoreCommand). */
 export function parseScoreCommand(trimmedLine = '') {
-  const line = String(trimmedLine || '').trim();
-  const match = line.match(/^\\score\{(\d+)\s*,\s*([^}]+?)\}\s*$/i);
-
-  if (!match) {
-    return null;
-  }
-
-  const points = Number.parseInt(match[1], 10);
-  const type = normalizeScoreType(match[2]);
-
-  return {
-    points,
-    type,
-    supported: isSupportedScoreType(type),
-  };
+  const score = activityGrammar.scoreCommand(trimmedLine);
+  return score && { ...score, supported: isSupportedScoreType(score.type) };
 }
 
 export function getUnsupportedScoreTypeMessage(scoreTypeRaw = '') {

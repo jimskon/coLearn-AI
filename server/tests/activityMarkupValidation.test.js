@@ -88,3 +88,11 @@ Award two points for a complete answer.
 \endquestiongroup`);
   assert.equal(result.valid, true);
 });
+
+test('a score line with its rubric in braces needs no \\endscore', () => {
+  const quiz = (...lines) => validateActivityMarkup(
+    ['\\questiongroup{One}', '\\question{Which?}', ...lines, '\\endquestion', '\\endquestiongroup'].join('\n')
+  ).issues.map((issue) => issue.message);
+  assert.deepEqual(quiz('\\score{1,response}{1 point: names the loop.}', '\\sampleresponses{for}'), []);
+  assert.match(quiz('\\score{1,response}{one}', '\\score{2,response}{two}')[0], /Duplicate \\score\{response\}/);
+});

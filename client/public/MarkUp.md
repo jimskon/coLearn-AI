@@ -274,6 +274,7 @@ for i in range(5):
 |--------|-------------|---------|
 | `\score{points,type}` | Begins grading rubric | `\score{5,response}` |
 | `\endscore` | Ends scoring block | `\endscore` |
+| `\score{points,type}{rubric}` | The same with the rubric in braces, without `\endscore` | `\score{1,response}{1: names the loop}` |
 
 ### Meaning of `type`
 

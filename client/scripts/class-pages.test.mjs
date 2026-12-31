@@ -70,6 +70,8 @@ test('a score appears only when the server sent one', () => {
   assert.equal(card.outcome, 'Submitted, waiting for review');
   assert.deepEqual(card.tags, [], 'no due date once handed in');
   assert.equal(studentCard(act('test', { run: { ...run, reviewed: true, score: { earned: 9, possible: 10 } } }), { now }).outcome, 'Score 9/10');
+  assert.equal(studentCard(act('test', { run: { ...run, score: { earned: 9, possible: 10 } } }), { now }).outcome, 'Preliminary score 9/10');
+  assert.equal(studentCard(act('practice', { run: { ...run, score: { earned: 9, possible: 10 } } }), { now }).outcome, 'Score 9/10', 'nobody reviews practice');
   assert.equal(studentCard(act('practice', { run }), { now }).outcome, 'Completed');
 });
 

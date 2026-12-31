@@ -35,7 +35,7 @@ test('test-mode activity generation instructions require explicit scoring rubric
 
   assert.match(instructions, /mode=test/i);
   assert.match(instructions, /no \\section commands and no section timers/i);
-  assert.match(instructions, /every question must include an explicit \\score\{points,type\} rubric block/i);
+  assert.match(instructions, /every question must include an explicit rubric block .*\\score\{points,type\} on its own line.*\\endscore/i);
 });
 
 test('assignment-mode activity generation instructions describe a project-style lab draft', () => {

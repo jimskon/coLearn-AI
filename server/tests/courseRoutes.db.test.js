@@ -409,8 +409,8 @@ test('the class pages show staff the counts and students only their own work', a
   const benView = await requestJson(ben, `/api/courses/${courseId}/overview`);
   const benQuiz = benView.body.activities.find((a) => a.activity_id === quiz);
   assert.equal(benQuiz.run.submitted, true);
-  assert.equal(benQuiz.run.score, null, 'no score before the instructor has reviewed it');
-  assert.ok(!JSON.stringify(benView.body).includes('points'));
+  assert.deepEqual([benQuiz.run.score, benQuiz.run.reviewed], [{ earned: 9, possible: 10 }, false], 'the first grade, before the review');
+  assert.equal(anaView.body.activities[1].run.reviewed, true);
 
   assert.deepEqual((await requestJson(outsider, '/api/courses/mine')).body, []);
   assert.equal((await requestJson(outsider, `/api/courses/${courseId}/overview`)).status, 403);

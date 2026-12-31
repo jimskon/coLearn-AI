@@ -161,11 +161,12 @@ const { closesBlock, canonicalCloserFor } = grammar;
         if (close('ai', line, 'endai')) ai = null;
         continue;
       }
-      const score = /^\\score\{\s*\d+\s*,\s*([^}\s]+)\s*\}$/i.exec(value);
+      // With its rubric in braces, \score{1,response}{...}, there is no \endscore.
+      const score = /^\\score\{\s*\d+\s*,\s*([^}\s]+)\s*\}\s*(\{|$)/i.exec(value);
       if (score) {
         if (!question) report(line, '\\score must be inside a \\question.', 'invalid-nesting');
         else markOnce(question.scoreTypes, `score{${score[1].toLowerCase()}}`, line, 'question');
-        open('score', line);
+        if (!score[2]) open('score', line);
         continue;
       }
       const file = /^\\file\{/.test(value);

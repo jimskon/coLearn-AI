@@ -273,6 +273,24 @@
     return match ? match[1].toLowerCase() : '';
   }
 
+  const SCORE_LINE = /^\\score\{(\d+)\s*,\s*([^{}]+?)\}\s*(?:\{([\s\S]*)\})?\s*$/i;
+
+  /**
+   * Reads a line that gives a question its points; null for any other line.
+   * The rubric follows on the next lines up to \endscore, or in a second pair
+   * of braces: \score{1,response}{1 point: names the loop}. `rubric` is null in
+   * the first form: the block is still open.
+   */
+  function scoreCommand(line) {
+    const match = String(line || '').trim().match(SCORE_LINE);
+    if (!match) return null;
+    return {
+      points: Number.parseInt(match[1], 10),
+      type: match[2].trim().toLowerCase(),
+      rubric: match[3] === undefined ? null : match[3].trim(),
+    };
+  }
+
   /**
    * Every tag the language defines. Used to tell a tag we simply do not know
    * from one we deliberately drop -- the distinction the visual editor needs in
@@ -317,6 +335,7 @@
     INLINE_TAGS,
     ENUMS,
     canonicalMode,
+    scoreCommand,
     COMMA_LIST_VALUES,
 
     // Code blocks

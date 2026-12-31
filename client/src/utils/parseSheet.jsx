@@ -1070,6 +1070,16 @@ export function parseSheetToBlocks(lines, options = {}) {
   };
 
 
+  // type is one of 'response', 'code', 'output'
+  const setScore = ({ type, points }, rubric) => {
+    if (!currentQuestion.scores) currentQuestion.scores = {};
+    currentQuestion.scores[type] = {
+      points,
+      instructionsHtml: format(rubric), // for display (instructor, preview)
+      instructionsRaw: rubric,          // for AI prompt building
+    };
+  };
+
   for (let idx = 0; idx < lines.length; idx++) {
     const line = lines[idx];
     const lineNo = sourceLine(idx);
@@ -1084,19 +1094,7 @@ export function parseSheetToBlocks(lines, options = {}) {
     // --- inside a \score ... \endscore block ---
     if (inScoreBlock && currentScore && currentQuestion) {
       if (trimmed === '\\endscore') {
-        if (currentScore.supported) {
-          // finalize this score block
-          const rawText = currentScore.lines.join('\n').trim();
-          const htmlText = format(rawText);
-
-          if (!currentQuestion.scores) currentQuestion.scores = {};
-          // type is one of 'response', 'code', 'output'
-          currentQuestion.scores[currentScore.type] = {
-            points: currentScore.points,
-            instructionsHtml: htmlText,   // for display (instructor, preview)
-            instructionsRaw: rawText,     // for AI prompt building
-          };
-        }
+        if (currentScore.supported) setScore(currentScore, currentScore.lines.join('\n').trim());
 
         inScoreBlock = false;
         currentScore = null;
@@ -2210,7 +2208,7 @@ export function parseSheetToBlocks(lines, options = {}) {
       continue;
     }
 
-    // --- scoring blocks: \score{n,type} ... \endscore ---
+    // --- scoring blocks: \score{n,type} ... \endscore, or \score{n,type}{rubric} ---
     const scoreMatch = parseScoreCommand(trimmed);
     if (scoreMatch && currentQuestion) {
       const { points, type: scoreType, supported } = scoreMatch;
@@ -2218,9 +2216,22 @@ export function parseSheetToBlocks(lines, options = {}) {
         pushIssue('error', lineNo, getUnsupportedScoreTypeMessage(scoreType), line);
       }
 
+      if (scoreMatch.rubric !== null) {
+        if (supported) setScore(scoreMatch, scoreMatch.rubric);
+        continue;
+      }
+
       inScoreBlock = true;
       openScoreLine = lineNo;
       currentScore = { type: scoreType, points, lines: [], supported };
+      continue;
+    }
+
+    // Never part of the question: it would show the students the rubric.
+    if (currentQuestion && /^\\(end)?score(?![a-z])/i.test(trimmed)) {
+      pushIssue('error', lineNo, trimmed.startsWith('\\end')
+        ? '\\endscore without a matching \\score{points,type}.'
+        : 'This \\score line cannot be read, so it gives no points. Write \\score{points,type}, then the rubric, then \\endscore, each on its own line.', line);
       continue;
     }
 
@@ -2405,6 +2416,11 @@ export function parseSheetToBlocks(lines, options = {}) {
   }
   if (inList) {
     pushIssue('error', openListLine ?? null, 'Unclosed list: missing \\end{itemize} or \\end{enumerate}.', null);
+  }
+
+  const questions = blocks.filter((b) => b.type === 'question');
+  if (meta.mode === 'test' && questions.length && !questions.some((q) => Object.values(q.scores || {}).some((s) => s?.points > 0))) {
+    pushIssue('error', null, 'No question in this test has points, so it cannot be graded. Give each question a \\score{points,type} block.', null);
   }
 
   // Legacy tests only: renumber all questions sequentially: 1., 2., 3., ...

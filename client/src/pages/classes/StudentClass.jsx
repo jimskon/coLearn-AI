@@ -52,7 +52,12 @@ function Grades({ items, onOpen }) {
               <td>{KIND_LABELS[card.kind]}</td>
               <td>
                 {activity.run?.score
-                  ? <span className="cp-strong">{activity.run.score.earned} / {activity.run.score.possible}</span>
+                  ? (
+                    <>
+                      <span className="cp-strong">{activity.run.score.earned} / {activity.run.score.possible}</span>
+                      {!activity.run.reviewed && <span className="cp-muted"> preliminary</span>}
+                    </>
+                  )
                   : <span className="cp-muted">{card.outcome || 'Not submitted'}</span>}
               </td>
               <td>
@@ -78,7 +83,7 @@ export default function StudentClass({ course, activities, units, tab, onOpen, b
     return (
       <main className="cp-main">
         <h1 className="cp-title">Grades</h1>
-        <p className="cp-muted mb-0">A score appears here once your instructor has reviewed your work.</p>
+        <p className="cp-muted mb-0">A score is preliminary until your instructor has reviewed your work, and can still change.</p>
         <Grades items={all} onOpen={onOpen} />
       </main>
     );

@@ -10,6 +10,7 @@
  */
 
 import { parseSheetToBlocks } from './parseSheet.jsx';
+import { parseScoreCommand } from './scoreValidation.js';
 
 // ─── Constants ─────────────────────────────────────────────────────────────
 
@@ -332,10 +333,10 @@ export function parseRawQuestion(rawLines) {
       result.followupPrompt = m ? m[1] : '';
 
     } else if (/^\\score\{/.test(t)) {
-      const m = t.match(/^\\score\{(\d+),([\w]+)\}$/);
-      if (m) {
-        result.scoreBlock = { points: parseInt(m[1], 10), type: m[2], rubric: '' };
-        inScore = true;
+      const score = parseScoreCommand(t);
+      if (score) {
+        result.scoreBlock = { points: score.points, type: score.type, rubric: score.rubric || '' };
+        inScore = score.rubric === null;
         scoreLines = [];
       }
     }

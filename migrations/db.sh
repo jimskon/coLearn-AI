@@ -6,16 +6,20 @@ MIGRATIONS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "$MIGRATIONS_DIR/.." && pwd)"
 ENV_FILE="$ROOT_DIR/server/.env"
 
-if [[ ! -f "$ENV_FILE" ]]; then
-  echo "ERROR: Missing env file: $ENV_FILE" >&2
-  exit 1
-fi
+# server/scripts/migrate.js passes the database it was given in DB_* and sets
+# COLEARN_MIGRATE_ENV=1; then server/.env is not read, so a copy can be migrated.
+if [[ "${COLEARN_MIGRATE_ENV:-}" != "1" ]]; then
+  if [[ ! -f "$ENV_FILE" ]]; then
+    echo "ERROR: Missing env file: $ENV_FILE" >&2
+    exit 1
+  fi
 
-# Load .env safely (supports lines like KEY=VALUE, ignores comments/blank)
-set -a
-# shellcheck disable=SC1090
-source <(grep -E '^[A-Za-z_][A-Za-z0-9_]*=' "$ENV_FILE" | sed 's/\r$//')
-set +a
+  # Load .env safely (supports lines like KEY=VALUE, ignores comments/blank)
+  set -a
+  # shellcheck disable=SC1090
+  source <(grep -E '^[A-Za-z_][A-Za-z0-9_]*=' "$ENV_FILE" | sed 's/\r$//')
+  set +a
+fi
 
 # Normalize common variable names (adjust if your .env differs)
 DB_HOST="${DB_HOST:-${MYSQL_HOST:-localhost}}"

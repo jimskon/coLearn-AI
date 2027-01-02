@@ -79,7 +79,7 @@
     ],
     question: [
       'responsemode', 'textresponse', 'sampleresponses',
-      'feedbackprompt', 'followupprompt', 'aimode', 'questiontype',
+      'feedbackprompt', 'followupprompt', 'aimode', 'questiontype', 'cognitivetag',
     ],
     ai: [
       'aimodel', 'aititle', 'aiprompt', 'aiguardrail', 'aicontext', 'aiinput',
@@ -89,15 +89,11 @@
   // Question-scope tags the visual editor's inspector owns: it strips these from
   // the body and re-emits them from its own state. Everything else in a question
   // body must be preserved verbatim.
-  // `aimode` is deliberately *not* inspector-managed yet. It is valid markup
-  // and must therefore survive a visual-editor edit verbatim, but the current
-  // inspector has no dedicated control for it. Adding it to this list before
-  // that control exists would cause the serializer to remove it.
-  // `questiontype` (research category) is not in this list either: the
-  // serializer handles it separately, keeping the original line verbatim (even
-  // an unknown value) unless the inspector's Question Type control changes it.
+  // `aimode`, `questiontype` and `cognitivetag` are not in this list although
+  // they have controls: the serializer keeps the original line verbatim (even
+  // an unknown value) unless the control for it is changed.
   const MANAGED_QUESTION_TAGS = SINGLETONS.question.filter(
-    (tag) => tag !== 'aimode' && tag !== 'questiontype'
+    (tag) => tag !== 'aimode' && tag !== 'questiontype' && tag !== 'cognitivetag'
   );
 
   // ---------------------------------------------------------------------------
@@ -123,7 +119,7 @@
   // the AI's instructions cannot drift apart on what is allowed.
   // ---------------------------------------------------------------------------
   const ENUMS = {
-    mode: ['group', 'test', 'assignment', 'practice', 'demo', 'playground'],
+    mode: ['group', 'test', 'assignment', 'practice', 'demo'],
     scoreType: ['response', 'code', 'output'],
     responsemode: ['questions'],
     // Optional research category for a question. Absent = 'unknown'.
@@ -131,18 +127,21 @@
       'code_writing', 'code_reading', 'output_prediction', 'debugging',
       'conceptual_explanation', 'application_problem_solving', 'reflection', 'other',
     ],
+    // Optional research tag for the kind of thinking a question asks for,
+    // alongside its type. Absent = 'unknown'.
+    cognitivetag: ['conceptual', 'mechanistic', 'applied', 'evaluative', 'other'],
   };
 
   // Comma-separated AI-evaluation flags. `aimode` may occur once in the
   // activity preamble and once in an individual question. A question value
   // overrides the activity value. When neither is supplied, these defaults
-  // apply: no positive accepted-answer message and normal evaluation
+  // apply: praise for well-reasoned answers and normal evaluation
   // strictness. Additional flags may be added without changing the markup
   // form.
   const COMMA_LIST_VALUES = {
     aimode: {
       values: ['positive', 'no-positive', 'brief', 'lenient'],
-      default: ['no-positive'],
+      default: ['positive'],
       scopes: ['root', 'question'],
     },
   };
@@ -220,10 +219,76 @@
     return Object.prototype.hasOwnProperty.call(CONTAINERS, bare(name));
   }
 
+  // \question{prompt} or \question[2a]{prompt}. The bracketed name, when
+  // given, is the question's stable name: its answers are stored under it, so
+  // it stays the same when the question moves. Without one, the name is the
+  // question's position (group number + letter), as it always was.
+  const QUESTION_OPEN = /^\\question(?:\[([^\]\n{}]*)\])?\{/;
+  // A number, then one or two lowercase letters: 2a, 3c, 2aa. Same shape as a
+  // positional name, so every key pattern that accepts one accepts the other.
+  const QUESTION_NAME = /^[1-9][0-9]*[a-z]{1,2}$/;
+
+  /**
+   * Read a question's opening line. Returns null when the line does not open
+   * a question; otherwise { named, name, plain }: named is whether brackets
+   * were written, name their trimmed text (null when not named), and plain the
+   * line without the brackets ("\\question{...}"), for readers of the prompt.
+   */
+  function questionOpen(line) {
+    const trimmed = String(line || '').trim();
+    const match = trimmed.match(QUESTION_OPEN);
+    if (!match) return null;
+    const named = match[1] !== undefined;
+    return {
+      named,
+      name: named ? match[1].trim() : null,
+      plain: `\\question${trimmed.slice(match[0].length - 1)}`,
+    };
+  }
+
+  function isQuestionName(name) {
+    return QUESTION_NAME.test(String(name ?? ''));
+  }
+
+  /**
+   * The same question markup with its opening line given this name (or no
+   * name, for null). Used to carry a name through edits that rewrite the
+   * question, so they never rename it by accident.
+   */
+  function withQuestionName(markup, name) {
+    const lines = String(markup ?? '').split('\n');
+    const index = lines.findIndex((l) => l.trim() !== '');
+    if (index < 0) return String(markup ?? '');
+    const opened = questionOpen(lines[index]);
+    if (!opened) return String(markup ?? '');
+    const indent = lines[index].match(/^\s*/)[0];
+    const body = opened.plain.slice('\\question'.length);
+    lines[index] = `${indent}\\question${name ? `[${name}]` : ''}${body}`;
+    return lines.join('\n');
+  }
+
   /** The command name in a line, without the backslash: '\\score{2,code}' -> 'score'. */
   function commandName(line) {
     const match = String(line || '').trim().match(/^\\([a-zA-Z]+)/);
     return match ? match[1].toLowerCase() : '';
+  }
+
+  const SCORE_LINE = /^\\score\{(\d+)\s*,\s*([^{}]+?)\}\s*(?:\{([\s\S]*)\})?\s*$/i;
+
+  /**
+   * Reads a line that gives a question its points; null for any other line.
+   * The rubric follows on the next lines up to \endscore, or in a second pair
+   * of braces: \score{1,response}{1 point: names the loop}. `rubric` is null in
+   * the first form: the block is still open.
+   */
+  function scoreCommand(line) {
+    const match = String(line || '').trim().match(SCORE_LINE);
+    if (!match) return null;
+    return {
+      points: Number.parseInt(match[1], 10),
+      type: match[2].trim().toLowerCase(),
+      rubric: match[3] === undefined ? null : match[3].trim(),
+    };
   }
 
   /**
@@ -249,6 +314,16 @@
     return allTags().has(name);
   }
 
+  // Older spellings of a mode. Activities written with them keep working.
+  const MODE_ALIASES = { normal: 'group', playground: 'demo' };
+
+  /** The mode an authored \mode{...} value stands for, or null when there is none like it. */
+  function canonicalMode(rawMode) {
+    const mode = String(rawMode || '').trim().toLowerCase();
+    const known = Object.hasOwn(MODE_ALIASES, mode) ? MODE_ALIASES[mode] : mode;
+    return ENUMS.mode.includes(known) ? known : null;
+  }
+
   return {
     VERSION,
 
@@ -259,6 +334,8 @@
     MANAGED_QUESTION_TAGS,
     INLINE_TAGS,
     ENUMS,
+    canonicalMode,
+    scoreCommand,
     COMMA_LIST_VALUES,
 
     // Code blocks
@@ -274,6 +351,12 @@
     // Containers
     closeTagFor,
     isContainer,
+
+    // Questions
+    QUESTION_OPEN,
+    questionOpen,
+    isQuestionName,
+    withQuestionName,
 
     // Utilities
     commandName,

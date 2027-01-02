@@ -68,13 +68,55 @@ function envModelList(name, fallback, env = process.env) {
   return list.length ? list : [...fallback];
 }
 
+// Two providers. AI_PROVIDER picks one for the whole server; with none of the
+// AI_* settings, everything runs on OpenAI with the OPENAI_* settings.
+const DEFAULT_ANTHROPIC_MODEL = 'claude-opus-5-6';
+const DEFAULT_ANTHROPIC_CHOICES = Object.freeze(['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-haiku-5-5']);
+const PROVIDER_KEYS = Object.freeze({ openai: 'OPENAI_API_KEY', anthropic: 'ANTHROPIC_API_KEY' });
+const PLACEHOLDER_KEYS = new Set(['test-key', 'replace_me']);
+
+/** Which provider serves a model: told by its name. */
+function modelProvider(model) {
+  return /^claude-/i.test(String(model || '').trim()) ? 'anthropic' : 'openai';
+}
+
+/** True if this server has a key for the model's provider. */
+function isModelUsable(model, env = process.env) {
+  const key = String(env?.[PROVIDER_KEYS[modelProvider(model)]] ?? '').trim();
+  return !!model && !!key && !PLACEHOLDER_KEYS.has(key);
+}
+
 function getAiModels(env = process.env) {
-  const feedback = envModel('OPENAI_MODEL', DEFAULT_AI_MODELS.feedback, env);
+  const named = envModel('AI_MODEL', '', env);
+  const wanted = String(env?.AI_PROVIDER ?? '').trim().toLowerCase();
+  const provider = PROVIDER_KEYS[wanted] ? wanted : modelProvider(named);
+  const anthropic = provider === 'anthropic';
+
+  // An AI_MODEL left over from the other provider is ignored, so changing
+  // AI_PROVIDER alone is enough to switch.
+  const feedback = named && modelProvider(named) === provider
+    ? named
+    : anthropic ? DEFAULT_ANTHROPIC_MODEL : envModel('OPENAI_MODEL', DEFAULT_AI_MODELS.feedback, env);
+
+  // What an instructor may choose for group activities; the default is first.
+  const listed = envModelList('AI_MODEL_CHOICES', anthropic ? DEFAULT_ANTHROPIC_CHOICES : [], env);
+  const choices = [feedback, ...listed.filter((m) => m !== feedback && isModelUsable(m, env))];
+
+  const withDefaultFirst = (list) => [feedback, ...list.filter((m) => m !== feedback)];
   return {
+    provider,
     feedback, // group Check feedback (written answers and code)
-    grading: envModel('OPENAI_GRADING_MODEL', feedback, env), // tests, assignments, practice, question help, summary
-    aiBlock: envModelList('AI_BLOCK_MODELS', DEFAULT_AI_MODELS.aiBlock, env),
-    creator: envModelList('CREATOR_MODELS', DEFAULT_AI_MODELS.creator, env),
+    choices,
+    // tests, assignments, practice, question help, summary
+    grading: envModel('AI_GRADING_MODEL', anthropic ? feedback : envModel('OPENAI_GRADING_MODEL', feedback, env), env),
+    aiBlock: anthropic
+      ? withDefaultFirst(envModelList('AI_BLOCK_MODELS', choices, env))
+      : envModelList('AI_BLOCK_MODELS', DEFAULT_AI_MODELS.aiBlock, env),
+    creator: anthropic
+      ? withDefaultFirst(envModelList('CREATOR_MODELS', choices, env))
+      : envModelList('CREATOR_MODELS', DEFAULT_AI_MODELS.creator, env),
+    // Answers when the chosen model fails, declines, or the budget is used up. '' = none.
+    fallback: envModel('AI_FALLBACK_MODEL', '', env),
   };
 }
 
@@ -122,6 +164,8 @@ module.exports = {
   envTokens,
   getAiModels,
   pickModel,
+  modelProvider,
+  isModelUsable,
   isReasoningModel,
   envReasoningEffort,
   DEFAULT_RUNTIME_FEATURES,

@@ -3,6 +3,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import { Container, Row, Col, Button, Form, Spinner, Alert, Card } from 'react-bootstrap';
 import { API_BASE_URL } from '../config';
+import { utcToLocalInputValue } from '../utils/time';
 
 export default function TestSetupPage() {
   const { courseId, activityId } = useParams();
@@ -44,6 +45,17 @@ export default function TestSetupPage() {
         .catch(() => {});
     }
   }, [activityId, courseId, courseName]);
+
+  // Start from what the class's schedule says.
+  useEffect(() => {
+    fetch(`${API_BASE_URL}/api/courses/${courseId}/activities/${activityId}/settings`, { credentials: 'include' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((item) => {
+        if (item?.opens_at) setTestStartAt((now) => now || utcToLocalInputValue(item.opens_at));
+        if (item?.minutes) setTestDurationMinutes(item.minutes);
+      })
+      .catch(() => {});
+  }, [courseId, activityId]);
 
   useEffect(() => {
     async function load() {
@@ -242,7 +254,8 @@ export default function TestSetupPage() {
                   />
                   <Form.Text muted>
                     A random 6-character code will be generated. Display it on the board;
-                    students must type it in before the exam unlocks.
+                    students must type it in before the exam unlocks. They do not need it to look at
+                    their test after they submit it.
                   </Form.Text>
                 </Col>
               </Row>

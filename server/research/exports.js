@@ -56,6 +56,7 @@ function runColumns(run, ctx) {
     activity_id: run.activityId,
     activity: ctx.activityTitles.get(run.activityId) || '',
     activity_seq: ctx.sequence.get(`${run.courseId}|${run.activityId}`) ?? '',
+    activity_version: run.versionNumber ?? '',
     group_id: ctx.pseudonym('group', run.instanceId),
     group_size: run.groupSize,
     run_start: iso(run.rec.timing.startAt ?? run.startAt),
@@ -89,6 +90,7 @@ function questionAttemptRows(run, ctx) {
         qid: q.qid,
         question_group: q.groupNum,
         question_type: q.questionType,
+        cognitive_tag: q.cognitiveTag,
         has_code: bool(q.hasCode),
         attempt_number: a.number,
         attempt_at: iso(a.at),
@@ -127,6 +129,7 @@ function feedbackRevisionRows(run, ctx) {
         qid: q.qid,
         question_group: q.groupNum,
         question_type: q.questionType,
+        cognitive_tag: q.cognitiveTag,
         has_code: bool(q.hasCode),
         attempt_number: a.number,
         attempt_at: iso(a.at),
@@ -240,7 +243,7 @@ function responseHistoryRows(run, ctx) {
   const groupMembers = [...run.studentIds]
     .map((id) => ({ student_id: ctx.pseudonym('student', id), role: run.groupRoles?.get(id) ?? null }))
     .sort((a, b) => a.student_id.localeCompare(b.student_id));
-  const meta = ctx.activityMeta?.get(run.activityId);
+  const meta = run.meta || ctx.activityMeta?.get(run.activityId);
   const submitOrder = new Map(run.rec.submits.map((s, i) => [s.submitId, i]));
   const rows = [];
   for (const q of run.rec.questions) {
@@ -282,6 +285,7 @@ function responseHistoryRows(run, ctx) {
       qid: q.qid,
       question_group: q.groupNum,
       question_type: q.questionType,
+      cognitive_tag: q.cognitiveTag,
       has_code: q.hasCode,
       question_markup: mq?.source ?? null,
       question_group_context: group?.intro || null,
@@ -296,14 +300,16 @@ function responseHistoryRows(run, ctx) {
   return rows;
 }
 
-// One record per activity with its full markup, ahead of its question histories.
+// One record per activity and version used, with its full markup, ahead of the
+// question histories (which name the version their group worked on).
 function activityRecords(runs, ctx) {
   const seen = new Set();
   const out = [];
   for (const run of runs) {
-    if (seen.has(run.activityId)) continue;
-    seen.add(run.activityId);
-    const meta = ctx.activityMeta?.get(run.activityId);
+    const key = `${run.activityId}|${run.versionNumber ?? ''}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const meta = run.meta || ctx.activityMeta?.get(run.activityId);
     out.push({
       record: 'activity',
       course_id: run.courseId,
@@ -311,6 +317,7 @@ function activityRecords(runs, ctx) {
       activity_id: run.activityId,
       activity: ctx.activityTitles.get(run.activityId) || '',
       activity_seq: ctx.sequence.get(`${run.courseId}|${run.activityId}`) ?? '',
+      activity_version: run.versionNumber ?? '',
       activity_markup: meta?.sourceText || null,
     });
   }

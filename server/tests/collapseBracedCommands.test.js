@@ -73,14 +73,19 @@ test('research metadata counts a two-line key as graded, not a survey', () => {
   assert.deepEqual(surveys, [false, false]);
 });
 
-test('the server joins the same commands as the page', () => {
+test('the page joins lines with this same module, not a copy', () => {
   const page = fs.readFileSync(
     path.join(__dirname, '../../client/src/utils/parseSheet.jsx'),
     'utf8'
   );
-  const start = page.indexOf('function collapseBracedCommands');
-  assert.ok(start >= 0, 'page still defines collapseBracedCommands');
-  const pageRegex = page.slice(start).match(/\/\^\\s\*\\\\\(\?:[^/]+\/\./);
-  assert.ok(pageRegex, 'found the page tag list');
-  assert.equal(pageRegex[0].slice(0, -1), String(TAG_START));
+  assert.ok(page.includes("from '../../../shared/collapseBracedCommands.cjs'"), 'page imports the shared joiner');
+  assert.ok(!page.includes('function collapseBracedCommands'), 'page has no copy of its own');
+});
+
+test('a named question line is joined like an unnamed one', () => {
+  assert.ok(TAG_START.test('\\question[2a]{What'));
+  assert.deepEqual(
+    collapseBracedCommands(['\\question[2a]{What does', 'this print?}', '\\endquestion']),
+    ['\\question[2a]{What does\nthis print?}', '\\endquestion']
+  );
 });

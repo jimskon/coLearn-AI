@@ -2,6 +2,7 @@
 const db = require('../db');
 const { TURN_REASONS, recordTurnChange } = require('../utils/turnEvents');
 const { inferActivityTypeFromActivity } = require('../utils/activityType');
+const { classItem, closedReason } = require('../courses/schedule');
 
 // Priority order for roles
 const ROLES = ['facilitator', 'analyst', 'qc', 'spokesperson'];
@@ -27,7 +28,7 @@ async function isTestActivity(conn, activityId) {
 }
 
 // Create a new instance for a test (group of 1, no roles)
-// Copy timing fields from an existing instance if available.
+// The time comes from the class's settings; the rest is copied from an existing instance.
 async function createNewTestInstance(conn, activityId, courseId) {
   // next group_number
   const [[{ next_num }]] = await conn.query(
@@ -42,9 +43,9 @@ async function createNewTestInstance(conn, activityId, courseId) {
     [activityId, courseId]
   );
 
-  // copy timing defaults from any existing instance
+  const item = await classItem(conn, courseId, activityId);
   const [[tmpl]] = await conn.query(
-    `SELECT test_start_at, test_duration_minutes, locked_before_start, locked_after_end, total_groups
+    `SELECT locked_before_start, locked_after_end, total_groups
        FROM activity_instances
       WHERE activity_id = ? AND course_id = ?
         AND COALESCE(active_rotation_mode, '') <> 'sandbox'
@@ -63,8 +64,8 @@ async function createNewTestInstance(conn, activityId, courseId) {
       courseId,
       next_num,
       tmpl?.total_groups ?? 1,
-      tmpl?.test_start_at ?? null,
-      tmpl?.test_duration_minutes ?? 0,
+      item.opens_at,
+      item.minutes ?? 0,
       tmpl?.locked_before_start ?? 0,
       tmpl?.locked_after_end ?? 0,
     ]
@@ -73,7 +74,7 @@ async function createNewTestInstance(conn, activityId, courseId) {
   return { id: ins.insertId, groupNumber: next_num };
 }
 
-// Create a new instance for an assignment (group of 1, copies due date from existing instances).
+// Create a new instance for an assignment (group of 1, due when the class's settings say).
 async function createNewAssignmentInstance(conn, activityId, courseId) {
   // next group_number (excluding sandboxes)
   const [[{ next_num }]] = await conn.query(
@@ -85,9 +86,9 @@ async function createNewAssignmentInstance(conn, activityId, courseId) {
     [activityId, courseId]
   );
 
-  // copy assignment settings from existing instances
+  const item = await classItem(conn, courseId, activityId);
   const [[tmpl]] = await conn.query(
-    `SELECT assignment_due_at, total_groups
+    `SELECT total_groups
        FROM activity_instances
       WHERE activity_id = ? AND course_id = ?
         AND COALESCE(active_rotation_mode, '') <> 'sandbox'
@@ -105,7 +106,7 @@ async function createNewAssignmentInstance(conn, activityId, courseId) {
       courseId,
       next_num,
       tmpl?.total_groups ?? 1,
-      tmpl?.assignment_due_at ?? null,
+      item.due_at,
     ]
   );
 
@@ -313,6 +314,7 @@ async function getActiveStudentsInActivity(req, res) {
         JOIN users u ON u.id = gm.student_id
         JOIN activity_instances ai ON ai.id = gm.activity_instance_id
        WHERE ai.activity_id = ? AND ai.course_id = ? AND ai.status = 'in_progress'
+         AND COALESCE(ai.active_rotation_mode, '') <> 'sandbox'
        ORDER BY ai.group_number, u.name
       `,
       [activityId, courseId]
@@ -368,6 +370,13 @@ async function smartAddStudent(req, res) {
     const activityType = await getActivityType(conn, activityId);
     const testMode = activityType === 'test';
     const assignmentMode = activityType === 'assignment';
+    // Students join groups themselves only in demo classes.
+    const closed = req.user?.role === 'student'
+      && closedReason(await classItem(conn, courseId, activityId), { timed: testMode });
+    if (closed) {
+      await conn.rollback();
+      return res.status(409).json(closed);
+    }
     const demoCourse = !testMode && !assignmentMode && await isDemoCourse(conn, courseId);
 
     let group;
@@ -458,6 +467,7 @@ async function removeStudentFromGroup(req, res) {
     }
 
     await conn.commit();
+    global.endLiveAccess?.(activityInstanceId, studentId);
     return res.json({ ok: true });
   } catch (err) {
     await conn.rollback();

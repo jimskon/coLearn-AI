@@ -10,6 +10,7 @@
  */
 
 import { parseSheetToBlocks } from './parseSheet.jsx';
+import { parseScoreCommand } from './scoreValidation.js';
 
 // ─── Constants ─────────────────────────────────────────────────────────────
 
@@ -67,7 +68,7 @@ function extractPreambleValues(sourceLines, meta) {
     studentLevel: get('studentlevel'),
     activityContext: get('activitycontext'),
     aiCodeGuidance: get('aicodeguidance'),
-    aiMode: meta.aiMode || 'no-positive',
+    aiMode: meta.aiMode || 'positive',
     language: get('language'),
     retries: get('retries'),
   };
@@ -165,7 +166,7 @@ function buildSectionTree(blocks, sourceLines) {
 
       // Extract raw prompt from source line
       const rawPrompt = qStartLine
-        ? extractRawTitle(sourceLines, qStartLine, /^\\question\{([\s\S]*?)\}/)
+        ? extractRawTitle(sourceLines, qStartLine, /^\\question(?:\[[^\]\n{}]*\])?\{([\s\S]*?)\}/)
         : '';
 
       sections[sectionIdx].groups[groupIdx].questions.push({
@@ -230,7 +231,7 @@ export function parseRawQuestion(rawLines) {
 
   // First line: \question{prompt}
   const firstTrimmed = rawLines[0].trim();
-  const qm = firstTrimmed.match(/^\\question\{([\s\S]*?)\}$/);
+  const qm = firstTrimmed.match(/^\\question(?:\[[^\]\n{}]*\])?\{([\s\S]*?)\}$/);
   result.prompt = qm ? qm[1] : firstTrimmed;
 
   let inPython = false, inCpp = false, inMC = false, inScore = false;
@@ -332,10 +333,10 @@ export function parseRawQuestion(rawLines) {
       result.followupPrompt = m ? m[1] : '';
 
     } else if (/^\\score\{/.test(t)) {
-      const m = t.match(/^\\score\{(\d+),([\w]+)\}$/);
-      if (m) {
-        result.scoreBlock = { points: parseInt(m[1], 10), type: m[2], rubric: '' };
-        inScore = true;
+      const score = parseScoreCommand(t);
+      if (score) {
+        result.scoreBlock = { points: score.points, type: score.type, rubric: score.rubric || '' };
+        inScore = score.rubric === null;
         scoreLines = [];
       }
     }
@@ -361,14 +362,14 @@ export function parseRawPreamble(sourceLines) {
   return {
     title: get('title'),
     name: get('name'),
-    mode: hasMode('test') ? 'test' : hasMode('demo') ? 'demo'
+    mode: hasMode('test') ? 'test' : hasMode('demo') || hasMode('playground') ? 'demo'
         : hasMode('assignment') ? 'assignment'
         : hasMode('practice') ? 'practice' : 'group',
     retries: get('retries'),
     studentLevel: get('studentlevel'),
     activityContext: get('activitycontext'),
     aiCodeGuidance: get('aicodeguidance'),
-    aiMode: get('aimode') || 'no-positive',
+    aiMode: get('aimode') || 'positive',
     language: get('language'),
   };
 }

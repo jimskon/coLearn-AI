@@ -1,0 +1,68 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { coachingMarks, sectionPlan, shouldMoveOn } from '../src/utils/coaching.js';
+
+const q = (n) => ({ type: 'question', id: n });
+const section = { key: 'section-1', minutes: 10 };
+
+test('a section is shared by its question groups that have questions', () => {
+  const groups = [
+    { section, content: [q(1)] },
+    { section, content: [{ type: 'text' }] },
+    { section, content: [q(2)] },
+    { section: { key: 'section-2', minutes: null }, content: [q(3)] },
+    { section: null, content: [q(4)] },
+  ];
+  assert.deepEqual(sectionPlan(groups, 0), { sectionKey: 'section-1', sectionMinutes: 10, groupsInSection: 2, indexInSection: 0 });
+  assert.equal(sectionPlan(groups, 2).indexInSection, 1);
+  assert.equal(sectionPlan(groups, 3).sectionMinutes, null);
+  assert.deepEqual(sectionPlan(groups, 4), { sectionKey: null, sectionMinutes: null, groupsInSection: 1, indexInSection: 0 });
+});
+
+test('the page takes the group on only when the extra time is used and typing has paused', () => {
+  const now = 1_000_000;
+  const state = { stage: 'over', finished: false, busy: false, now, lastInputAt: now - 11000 };
+  assert.equal(shouldMoveOn(state), true);
+  assert.equal(shouldMoveOn({ ...state, stage: 'up' }), false);
+  assert.equal(shouldMoveOn({ ...state, stage: undefined }), false);
+  assert.equal(shouldMoveOn({ ...state, finished: true }), false);
+  assert.equal(shouldMoveOn({ ...state, busy: true }), false);
+  assert.equal(shouldMoveOn({ ...state, lastInputAt: now - 3000 }), false);
+  // Asked to fill in a blank answer: a minute to do so.
+  assert.equal(shouldMoveOn({ ...state, blankAskedAt: now - 30000 }), false);
+  assert.equal(shouldMoveOn({ ...state, blankAskedAt: now - 61000 }), true);
+  // After a failed try it waits before the next.
+  assert.equal(shouldMoveOn({ ...state, lastTryAt: now - 5000 }), false);
+});
+
+const questions = [
+  { qid: '1a', kind: 'text', coached: true },
+  { qid: '1b', kind: 'code', coached: true },
+  { qid: '1c', kind: 'text', coached: false },
+];
+
+test('while the group stays, no question is final, and the reply is kept once', () => {
+  const { answers, unanswered } = coachingMarks(questions, {
+    advance: false, open: { '1a': false, '1b': true }, reply: { kind: 'nudge', text: 'Look at line 2.' },
+  });
+  assert.deepEqual([answers['1aS'], answers['1bS'], answers['1cS']], ['inprogress', 'inprogress', 'complete']);
+  assert.deepEqual([answers['1aFM'], answers['1bCodeAccepted'], answers['1cFM']], ['accepted', 'false', 'accepted']);
+  assert.deepEqual([answers['1aF1'], answers['1bF1'], answers['1bAF']], ['', 'Look at line 2.', 'group']);
+  assert.deepEqual(unanswered, ['1b (needs revision)']);
+});
+
+test('leaving with open work keeps it marked as open for the teacher', () => {
+  const { answers, unanswered } = coachingMarks(questions, {
+    advance: true, open: { '1a': true, '1b': false }, reply: { kind: 'review', text: 'You ran it.' },
+  });
+  assert.deepEqual([answers['1aS'], answers['1bS']], ['inprogress', 'complete']);
+  assert.equal(answers['1aFM'], 'needsRevision');
+  assert.deepEqual(unanswered, ['1a (AI)']);
+});
+
+test('answers the AI could not review are neither right nor wrong', () => {
+  const { answers, unanswered } = coachingMarks(questions, { advance: true, open: {}, reply: { kind: 'unavailable', text: null } });
+  assert.equal(answers['1aFM'], '');
+  assert.equal(answers['1aS'], 'inprogress');
+  assert.deepEqual(unanswered, ['1a (evaluation error)', '1b (evaluation error)']);
+});

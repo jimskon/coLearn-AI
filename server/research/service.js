@@ -4,11 +4,11 @@
 // shared filters, and compute metrics. Shared by the API routes and exports.
 
 const { loadResearchTrace } = require('./trace');
+const { decidedLeftOut } = require('./participants');
 const { reconstructInstance, DEFAULT_OPTIONS } = require('./reconstruct');
 const { computeResearchMetrics, sizeBucket, SIZE_BUCKETS } = require('./metrics');
 const { buildDataset, toCsv, toJsonl, JSONL_DATASETS } = require('./exports');
 const { pseudonym, researchSecret } = require('./pseudonym');
-const { loadActivitySourceById } = require('../utils/activityContent');
 const { recordAuditEvent } = require('../utils/auditLogger');
 const { envTokens } = require('../utils/runtimeFeatures');
 
@@ -18,7 +18,7 @@ const BREAK_MINUTES = { min: 5, max: 24 * 60 };
 const SESSION_MINUTES = { min: 10, max: 24 * 60 };
 // Activity types (authored \mode) a study can include. Group activities only by
 // default. Tests are never included (they are also excluded by the is_test flag).
-const ACTIVITY_TYPES = ['group', 'assignment', 'practice', 'demo', 'playground'];
+const ACTIVITY_TYPES = ['group', 'assignment', 'practice', 'demo'];
 const DEFAULT_ACTIVITY_TYPES = ['group'];
 
 function parseActivityTypes(value) {
@@ -27,20 +27,22 @@ function parseActivityTypes(value) {
   return picked.length ? picked : [...DEFAULT_ACTIVITY_TYPES];
 }
 
-// Keeps only runs of the selected activity types. Runs left out are counted,
-// in total and by type, never dropped silently.
+// Keeps only runs of the selected activity types; surveys cannot be selected.
+// Runs left out are counted, in total and by type, never dropped silently.
 function selectActivityTypes(trace, activityTypes) {
   const allowed = new Set(activityTypes);
   const byType = {};
   let left = 0;
+  let surveys = 0;
   const instances = trace.instances.filter((i) => {
-    const type = trace.activities.get(i.activityId)?.activityType || 'group';
+    const type = (i.meta || trace.activities.get(i.activityId))?.activityType || 'group';
     byType[type] = (byType[type] || 0) + 1;
     if (allowed.has(type)) return true;
-    left += 1;
+    if (type === 'survey') surveys += 1;
+    else left += 1;
     return false;
   });
-  return { ...trace, instances, excluded: { ...trace.excluded, activityTypeNotSelected: left }, runsByActivityType: byType };
+  return { ...trace, instances, excluded: { ...trace.excluded, surveys, activityTypeNotSelected: left }, runsByActivityType: byType };
 }
 
 function minutesOption(value, { min, max }, defaultMs) {
@@ -72,6 +74,7 @@ function parseOptions(params = {}) {
     activityTypes: parseActivityTypes(params.activityTypes),
     groupSize: SIZE_BUCKETS.includes(String(params.groupSize)) ? String(params.groupSize) : 'all',
     questionType: params.questionType ? String(params.questionType) : 'all',
+    cognitiveTag: params.cognitiveTag ? String(params.cognitiveTag) : 'all',
     reconstruct: {
       idleThresholdMs: idleMinutes * 60000,
       sessionBreakMs: breakMinutes * 60000,
@@ -103,7 +106,8 @@ function runStatus(rec, instance) {
 function buildRuns(trace, reconstructOptions = {}) {
   const runs = [];
   for (const instance of trace.instances) {
-    const activity = trace.activities.get(instance.activityId);
+    // The text this group worked on, which may be older than the activity's.
+    const meta = instance.meta || trace.activities.get(instance.activityId)?.meta || { questions: new Map() };
     const members = trace.membersByInstance.get(instance.id) || [];
     const studentIds = new Set(members.filter((m) => m.isStudent).map((m) => m.studentId));
     const groupRoles = new Map(members.filter((m) => m.isStudent).map((m) => [m.studentId, m.groupRole || null]));
@@ -113,7 +117,7 @@ function buildRuns(trace, reconstructOptions = {}) {
       rows: trace.rowsByInstance.get(instance.id) || [],
       events: trace.eventsByInstance.get(instance.id) || [],
       slices: trace.slicesByInstance?.get(instance.id) || [],
-      meta: activity?.meta || { questions: new Map() },
+      meta,
       options: reconstructOptions,
     });
     runs.push({
@@ -124,6 +128,8 @@ function buildRuns(trace, reconstructOptions = {}) {
       groupSize: studentIds.size,
       studentIds,
       groupRoles,
+      meta,
+      versionNumber: instance.versionNumber ?? null,
       status: runStatus(rec, instance),
       rec,
     });
@@ -131,11 +137,14 @@ function buildRuns(trace, reconstructOptions = {}) {
   return runs;
 }
 
-function applyFilters(runs, { groupSize, questionType }) {
+function applyFilters(runs, { groupSize, questionType, cognitiveTag = 'all' }) {
   let out = runs;
   if (groupSize !== 'all') out = out.filter((r) => sizeBucket(r.groupSize) === groupSize);
   if (questionType !== 'all') {
     out = out.map((r) => ({ ...r, rec: { ...r.rec, questions: r.rec.questions.filter((q) => q.questionType === questionType) } }));
+  }
+  if (cognitiveTag !== 'all') {
+    out = out.map((r) => ({ ...r, rec: { ...r.rec, questions: r.rec.questions.filter((q) => (q.cognitiveTag || 'unknown') === cognitiveTag) } }));
   }
   return out;
 }
@@ -147,7 +156,8 @@ function courseLabel(c) {
 
 async function computeForCourses(db, courseIds, params = {}) {
   const options = parseOptions(params);
-  const trace = selectActivityTypes(await loadResearchTrace(db, { courseIds, from: options.from, to: options.to }), options.activityTypes);
+  const { runs: leaveOut, students: studentsLeftOut } = await decidedLeftOut(db, courseIds);
+  const trace = selectActivityTypes(await loadResearchTrace(db, { courseIds, from: options.from, to: options.to, leaveOut }), options.activityTypes);
   const runs = applyFilters(buildRuns(trace, options.reconstruct), options);
   const courseLabels = new Map(trace.courses.map((c) => [c.id, courseLabel(c)]));
   const activityTitles = new Map([...trace.activities.values()].map((a) => [a.id, a.title || a.name]));
@@ -161,6 +171,7 @@ async function computeForCourses(db, courseIds, params = {}) {
       activityTypes: options.activityTypes,
       groupSize: options.groupSize,
       questionType: options.questionType,
+      cognitiveTag: options.cognitiveTag,
       idleMinutes: options.idleMinutes,
       breakMinutes: options.breakMinutes,
       maxSessionMinutes: options.maxSessionMinutes,
@@ -174,6 +185,7 @@ async function computeForCourses(db, courseIds, params = {}) {
       firstRunAt: Math.min(...runs.filter((r) => r.activityId === id).map((r) => r.startAt ?? Infinity)),
     })).sort((a, b) => a.firstRunAt - b.firstRunAt).map(({ firstRunAt, ...a }) => ({ ...a, firstRunAt: Number.isFinite(firstRunAt) ? new Date(firstRunAt).toISOString() : null })),
     runsByActivityType: trace.runsByActivityType,
+    studentsLeftOut,
     ...computeResearchMetrics(runs, { excluded: trace.excluded, courseLabels, activityTitles }),
   };
 }
@@ -183,7 +195,8 @@ async function computeForCourses(db, courseIds, params = {}) {
 async function exportDataset(db, courseIds, dataset, params = {}) {
   const secret = researchSecret();
   const options = parseOptions(params);
-  const trace = selectActivityTypes(await loadResearchTrace(db, { courseIds, from: options.from, to: options.to }), options.activityTypes);
+  const { runs: leaveOut } = await decidedLeftOut(db, courseIds);
+  const trace = selectActivityTypes(await loadResearchTrace(db, { courseIds, from: options.from, to: options.to, leaveOut }), options.activityTypes);
   let runs = applyFilters(buildRuns(trace, options.reconstruct), options);
   // Optional: only these activities (exports only; statistics use every activity).
   const activityIds = (Array.isArray(params.exportActivityIds) ? params.exportActivityIds : [])
@@ -205,7 +218,8 @@ async function exportDataset(db, courseIds, dataset, params = {}) {
 // class. Maps and Sets are converted so the result is plain JSON.
 async function reconstructRun(db, courseId, instanceId, params = {}) {
   const options = parseOptions(params);
-  const trace = await loadResearchTrace(db, { courseIds: [courseId] });
+  const { runs: leaveOut } = await decidedLeftOut(db, [courseId]);
+  const trace = await loadResearchTrace(db, { courseIds: [courseId], leaveOut });
   const run = buildRuns(trace, options.reconstruct).find((r) => r.instanceId === instanceId);
   if (!run) {
     return { instanceId, included: false, excluded: trace.excluded };
@@ -230,6 +244,7 @@ async function reconstructRun(db, courseId, instanceId, params = {}) {
     questions: rec.questions.map((q) => ({
       qid: q.qid,
       questionType: q.questionType,
+      cognitiveTag: q.cognitiveTag,
       hasCode: q.hasCode,
       isSurvey: q.isSurvey,
       outcome: q.outcome,
@@ -275,7 +290,8 @@ function describe(values) {
 const reached = (q) => q.enteredAt != null || q.attempts.length > 0 || q.outcome !== 'not_attempted';
 
 // Per-question and per-group statistics for one activity in one course.
-// Uses the research reconstruction (same rules as the statistics page);
+// Uses the research reconstruction (same rules as the statistics page), with
+// every group: this is for teaching, so nobody is left out;
 // tests, sandbox runs, and groups with no students are excluded.
 async function activitySummary(db, courseId, activityId) {
   const options = parseOptions({});
@@ -294,6 +310,7 @@ async function activitySummary(db, courseId, activityId) {
       groupNum: mq.groupNum,
       sectionIndex: mq.sectionIndex,
       questionType: mq.questionType,
+      cognitiveTag: mq.cognitiveTag,
       hasCode: !!mq.hasCode,
       isSurvey: !!mq.isSurvey,
       reached: perRun.length,
@@ -355,7 +372,9 @@ async function activitySummary(db, courseId, activityId) {
     questions,
     groups,
     excluded: trace.excluded,
-    _runs: runs, // used by the AI summary; removed before sending
+    // Used by the AI summary; removed before sending.
+    _runs: runs,
+    _sourceText: meta.sourceText || '',
   };
 }
 
@@ -385,8 +404,7 @@ async function generateActivityAiSummary(db, req, courseId, activityId, requestJ
   const runs = summary._runs;
   if (!runs.length) throw Object.assign(new Error('No student groups to summarize'), { status: 400 });
 
-  const source = await loadActivitySourceById(db, activityId).catch(() => null);
-  let sourceText = String(source?.text || '');
+  let sourceText = String(summary._sourceText || '');
   if (sourceText.length > MAX_SOURCE_CHARS) sourceText = `${sourceText.slice(0, MAX_SOURCE_CHARS)}\n…(truncated)`;
 
   const round = (x) => (x == null ? null : Math.round(x));
@@ -462,6 +480,10 @@ async function generateActivityAiSummary(db, req, courseId, activityId, requestJ
   const result = await requestJson(messages, envTokens('ACTIVITY_SUMMARY_TOKENS', 4000), {
     setting: 'ACTIVITY_SUMMARY_TOKENS',
     where: 'activity summary',
+    job: 'summary',
+    allowFallback: true,
+    courseId,
+    activityId,
   });
   const saved = {
     generatedAt: new Date().toISOString(),

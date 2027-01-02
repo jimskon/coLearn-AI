@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { Alert, Container, Spinner } from 'react-bootstrap';
 import { API_BASE_URL } from '../config';
+import { formatUtcToLocal } from '../utils/time';
 
 // A public launch URL contains only course/activity IDs. The server, not this
 // page, verifies enrollment and chooses the student's own activity instance.
@@ -27,6 +28,7 @@ export default function ActivityLaunchPage() {
           navigate(`/?next=${encodeURIComponent(returnTo)}`, { replace: true });
           return;
         }
+        if (data?.opens_at) throw new Error(`This activity opens on ${formatUtcToLocal(data.opens_at)}.`);
         if (!res.ok || !data?.destination) {
           throw new Error(data?.error || 'This activity could not be opened.');
         }
@@ -51,7 +53,7 @@ export default function ActivityLaunchPage() {
         <Alert variant="danger">
           <Alert.Heading>Unable to open activity</Alert.Heading>
           <p className="mb-2">{error}</p>
-          <Link to="/dashboard">Go to Dashboard</Link>
+          <Link to="/classes">Go to your classes</Link>
         </Alert>
       ) : (
         <div className="d-flex align-items-center gap-2">

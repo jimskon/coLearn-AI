@@ -2,11 +2,14 @@ const db = require('../db');
 const { toPlain } = require('../utils/dbHelpers');
 const { extractGoogleFileId } = require('../utils/googleIds');
 const { fetchGoogleDocLinesByUrl, sourceHash } = require('../utils/activityContent');
+const { changeActivityText, ensureFirstVersion, keepNewActivity } = require('../activities/versions');
 const activityCreator = require('../utils/activityCreator');
 const { inferAuthoredModeFromActivity } = require('../utils/activityType');
 const { ensureDemoModeSchema } = require('../utils/demoModeSchema');
 const { ensureActivitySourceSchema } = require('../utils/activitySourceSchema');
 const { recordAuditEvent } = require('../utils/auditLogger');
+const { nameQuestions, namesInAnswerKeys } = require('../../shared/questionEngine.cjs');
+const { isStaff, isDemoGuest } = require('../middleware/access');
 
 // Creator models come from CREATOR_MODELS in server/.env (first = default).
 // A missing or unlisted model (e.g. a retired one) uses the default.
@@ -85,7 +88,8 @@ exports.getAllClasses = async (req, res) => {
   try {
     await ensureDemoModeSchema();
     const [rows] = await db.query('SELECT * FROM pogil_classes');
-    res.json(toPlain(rows));
+    const full = isStaff(req.user) && !isDemoGuest(req.user);
+    res.json(full ? toPlain(rows) : rows.map(({ id, name }) => ({ id, name })));
   } catch (err) {
     console.error("Error fetching classes:", err);
     res.status(500).json({ error: 'Failed to fetch classes' });
@@ -222,6 +226,9 @@ exports.createActivityForClass = async (req, res) => {
     return res.status(400).json({ error: 'Local activities require content_text.' });
   }
 
+  // Questions are named from the start, so no later edit can move their answers.
+  const contentText = normalizedSourceType === 'local' ? nameQuestions(content_text).text : null;
+
   try {
     await ensureActivitySourceSchema();
     const [result] = await db.query(
@@ -233,7 +240,7 @@ exports.createActivityForClass = async (req, res) => {
         title,
         normalizedSourceType === 'remote' ? sheet_url : null,
         normalizedSourceType,
-        normalizedSourceType === 'local' ? content_text : null,
+        contentText,
         normalizedSourceType,
         order_index,
         classId,
@@ -241,6 +248,7 @@ exports.createActivityForClass = async (req, res) => {
       ]
     );
 
+    await keepNewActivity(db, result.insertId, req.user?.id || null);
     const [[created]] = await db.query(
       'SELECT source_updated_at FROM pogil_activities WHERE id = ?',
       [result.insertId]
@@ -252,7 +260,7 @@ exports.createActivityForClass = async (req, res) => {
       title,
       sheet_url: normalizedSourceType === 'remote' ? sheet_url : null,
       source_type: normalizedSourceType,
-      content_text: normalizedSourceType === 'local' ? content_text : null,
+      content_text: contentText,
       source_updated_at: created?.source_updated_at || null,
       order_index,
       class_id: Number(classId),
@@ -295,6 +303,8 @@ exports.updateActivityForClass = async (req, res) => {
     const previousUrl = String(existing.sheet_url || '').trim();
     const nextUrl = String(sheet_url || '').trim();
     const linkedDocumentChanged = previousUrl !== nextUrl;
+    // Past groups read the old Doc's text, so keep it before the link changes.
+    if (linkedDocumentChanged && previousUrl) await ensureFirstVersion(db, existing.id);
 
     await db.query(
       `UPDATE pogil_activities
@@ -405,20 +415,23 @@ exports.replaceActivitiesBundle = async (req, res) => {
       const orderIndex = Number.isFinite(Number(item?.order_index)) ? Number(item.order_index) : null;
       const localHash = sourceType === 'local' ? sourceHash(contentText) : null;
 
-      await db.query(
-        `UPDATE pogil_activities
-            SET title = ?,
-                content_text = ?,
-                source_type = ?,
-                sheet_url = ?,
-                order_index = COALESCE(?, order_index),
-                source_updated_at = NOW(3),
-                source_revision = source_revision + 1,
-                source_origin = 'bundle_replace',
-                local_source_hash = ?,
-                remote_source_hash = CASE WHEN ? = 'remote' THEN remote_source_hash ELSE NULL END
-          WHERE id = ?`,
-        [title, contentText, sourceType, sheetUrl, orderIndex, localHash, sourceType, activityId]
+      await changeActivityText(
+        db, activityId, { origin: 'bundle_replace', savedBy: req.user?.id || null },
+        async (conn) => (await conn.query(
+          `UPDATE pogil_activities
+              SET title = ?,
+                  content_text = ?,
+                  source_type = ?,
+                  sheet_url = ?,
+                  order_index = COALESCE(?, order_index),
+                  source_updated_at = NOW(3),
+                  source_revision = source_revision + 1,
+                  source_origin = 'bundle_replace',
+                  local_source_hash = ?,
+                  remote_source_hash = CASE WHEN ? = 'remote' THEN remote_source_hash ELSE NULL END
+            WHERE id = ?`,
+          [title, contentText, sourceType, sheetUrl, orderIndex, localHash, sourceType, activityId]
+        ))[0]
       );
 
       replaced.push({ id: activityId, name: existing.name, title, response_count: responseCount });
@@ -630,6 +643,7 @@ exports.getUserEnrollments = async (req, res) => {
 };
 
 exports.enrollByCode = async (req, res) => {
+  if (req.user?.testCourseId) return res.status(403).json({ error: 'The test student cannot join classes.' });
   const { userId, code } = req.body;
 
   try {
@@ -738,7 +752,6 @@ exports.createCreatorDraft = async (req, res) => {
     major_sections = CREATOR_MAJOR_SECTION_OPTIONS,
     use_timed_sections = false,
     timed_sections = [],
-    retries_required = 3,
     language = 'English',
     createdBy,
   } = req.body || {};
@@ -755,7 +768,6 @@ exports.createCreatorDraft = async (req, res) => {
       ? CREATOR_MAJOR_SECTION_OPTIONS.filter((sectionName) => major_sections.includes(sectionName))
       : [];
   const normalizedUseTimedSections = normalizedSectionlessMode ? false : use_timed_sections === true;
-  const normalizedRetriesRequired = Math.max(0, Math.round(Number(retries_required) || 0));
   const normalizedLanguage = String(language || 'English')
     .replace(/[{}\r\n]+/g, ' ')
     .trim()
@@ -778,8 +790,8 @@ exports.createCreatorDraft = async (req, res) => {
     });
   }
 
-  if (!['group', 'playground', 'demo', 'test', 'assignment'].includes(normalizedMode)) {
-    return res.status(400).json({ error: 'mode must be group, playground, demo, assignment, or test.' });
+  if (!['group', 'demo', 'test', 'assignment'].includes(normalizedMode)) {
+    return res.status(400).json({ error: 'mode must be group, demo, assignment, or test.' });
   }
 
 
@@ -818,7 +830,6 @@ exports.createCreatorDraft = async (req, res) => {
       selectedModel: normalizedSelectedModel,
       majorSections: normalizedMajorSections,
       timedSections: normalizedTimedSections,
-      retriesRequired: normalizedRetriesRequired,
       language: normalizedLanguage,
       classLevel: classRow.level,
       classTopicDomain: classRow.topic_domain,
@@ -835,7 +846,7 @@ exports.createCreatorDraft = async (req, res) => {
       const modeIndex = contentLines.findIndex((line) => /^\\mode\{[\s\S]*\}\s*$/.test(line.trim()));
       contentLines.splice(modeIndex >= 0 ? modeIndex + 1 : 0, 0, languageLine);
     }
-    const contentText = contentLines.join('\n');
+    const contentText = nameQuestions(contentLines.join('\n')).text;
 
     const [result] = await db.query(
       `INSERT INTO pogil_activities
@@ -851,6 +862,7 @@ exports.createCreatorDraft = async (req, res) => {
         normalizedMode === 'test' ? 1 : 0,
       ]
     );
+    await keepNewActivity(db, result.insertId, req.user?.id || null);
 
     return res.status(201).json({
       id: Number(result.insertId),
@@ -867,7 +879,6 @@ exports.createCreatorDraft = async (req, res) => {
       major_sections: normalizedMajorSections,
       use_timed_sections: normalizedUseTimedSections,
       timed_sections: normalizedTimedSections,
-      retries_required: normalizedRetriesRequired,
       language: normalizedLanguage,
       generation_status: generation.generation_status,
       generation_error: generation.generation_error,
@@ -878,6 +889,36 @@ exports.createCreatorDraft = async (req, res) => {
   } catch (err) {
     console.error('Error creating creator draft:', err);
     return res.status(500).json({ error: 'Failed to create draft activity.' });
+  }
+};
+
+// GET /api/classes/:id/creator-draft/:activityId/question-names
+// The question names that already hold stored answers in any run of this
+// activity. The editor never gives a new question one of them, so a new
+// question can never pick up a removed question's answers. Names only.
+exports.getUsedQuestionNames = async (req, res) => {
+  const classId = Number(req.params.id);
+  const activityId = Number(req.params.activityId);
+  if (!classId || !activityId) {
+    return res.status(400).json({ error: 'Valid class and activity ids are required.' });
+  }
+  try {
+    const [[activity]] = await db.query(
+      'SELECT id FROM pogil_activities WHERE id = ? AND class_id = ? LIMIT 1',
+      [activityId, classId]
+    );
+    if (!activity) return res.status(404).json({ error: 'Activity not found for this class.' });
+    const [rows] = await db.query(
+      `SELECT DISTINCT r.question_id
+         FROM responses r
+         JOIN activity_instances ai ON ai.id = r.activity_instance_id
+        WHERE ai.activity_id = ?`,
+      [activityId]
+    );
+    return res.json({ usedNames: namesInAnswerKeys(rows.map((row) => row.question_id)) });
+  } catch (err) {
+    console.error('❌ getUsedQuestionNames:', err);
+    return res.status(500).json({ error: 'Could not read the question names in use.' });
   }
 };
 
@@ -956,7 +997,7 @@ async function insertImportedActivity({
 
   if (importMode === 'local') {
     const lines = await fetchGoogleDocLinesByUrl(googleUrl);
-    const contentText = lines.join('\n');
+    const contentText = nameQuestions(lines.join('\n')).text;
 
     const [result] = await db.query(
       `INSERT INTO pogil_activities
@@ -964,6 +1005,7 @@ async function insertImportedActivity({
        VALUES (?, ?, ?, 'local', ?, ?, ?, ?)`,
       [name, title, null, contentText, orderIndex, classId, createdBy]
     );
+    await keepNewActivity(db, result.insertId, createdBy);
 
     return {
       id: Number(result.insertId),

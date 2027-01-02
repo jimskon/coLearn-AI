@@ -37,6 +37,9 @@ register(
               export function collectInfosForTarget() { return []; }
               export function readAiTranscript() { return null; }
               export function aiBaseQidFor() { return null; }
+              export function questionKey(b) {
+                return (b && b.qid) || String(b && b.groupId != null ? b.groupId : '') + String(b && b.id != null ? b.id : '');
+              }
               export default function StubComponent() { return null; }
             \`
           : 'export default function Stub() { return null; }';

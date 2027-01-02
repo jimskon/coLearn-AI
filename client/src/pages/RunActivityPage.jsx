@@ -1,26 +1,29 @@
 // client/src/pages/RunActivityPage.jsx
 import React, { useCallback, useEffect, useState, useMemo, useRef } from 'react';
-import { useParams, useLocation } from 'react-router-dom';
+import { Link, useParams, useLocation } from 'react-router-dom';
 import { Container, Alert, Button, ButtonGroup, Spinner, Modal } from 'react-bootstrap';
 import Prism from 'prismjs';
 import 'prismjs/themes/prism.css';
 import 'prismjs/components/prism-python';
 
-import { useUser } from '../context/UserContext';
+import useRunViewer from '../hooks/useRunViewer';
 import { API_BASE_URL } from '../config';
 import { isSurveyMultipleChoice } from '../utils/multipleChoice';
-import { renderBlocks } from '../utils/parseSheet';
-import { parseUtcDbDatetime } from '../utils/time';
+import { renderBlocks, questionKey } from '../utils/parseSheet';
+import { formatUtcToLocal, parseUtcDbDatetime } from '../utils/time';
 import { normalizeRunActivityMode } from './run-activity/modes';
 import {
   shouldHideStudentTestSections,
   shouldSuppressStudentTestFeedbackUi,
 } from './run-activity/testModeUi';
+import { asksForCode, keepAsking, testClock } from './run-activity/testStart';
 import useRunModePolicy from './run-activity/useRunModePolicy';
 import useRunActivityData from './run-activity/useRunActivityData';
 import useRunActivitySync from './run-activity/useRunActivitySync';
 import useRunActivityResponses from './run-activity/useRunActivityResponses';
+import useCoaching from './run-activity/useCoaching';
 import RunActivityWorkspace from './run-activity/RunActivityWorkspace';
+import { authorSettings, coachingMarks, groupQuestions, questionForCheck, sectionPlan } from '../utils/coaching';
 import { createInfoBubbleSession } from '../utils/infoBubbleSession';
 
 import RunActivityTestStatusBanner from '../components/RunActivityTestStatusBanner';
@@ -43,20 +46,15 @@ function RUNTRACE(tag, obj) {
 const DEBUG_FILES = false;
 const PAGE_TAG = 'RUN';
 
+// Longer than the server takes to try the AI model and then its fallback.
+const GROUP_CODE_TYPES = ['python', 'pythonremote', 'pythonturtle', 'cpp'];
+
 let globalRetriesRequired = 1;
 
 
 // Map short role keys to full names
 const roleLabels = {
   qc: 'Quality Control',
-};
-
-// Normalize question / group status strings
-const normalizeStatus = (raw) => {
-  const s = String(raw ?? '').trim().toLowerCase();
-  if (s === 'complete' || s === 'completed') return 'complete';
-  if (s === 'inprogress' || s === 'in_progress') return 'inprogress';
-  return s || 'inprogress';
 };
 
 function isNoAI(val) {
@@ -70,7 +68,7 @@ function getLangForResponseKey(responseKey, groups) {
   let found = null;
   outer: for (const g of groups) {
     for (const b of [g.intro, ...(g.content || [])]) {
-      if (b?.type === 'question' && `${b.groupId}${b.id}` === baseQid) {
+      if (b?.type === 'question' && questionKey(b) === baseQid) {
         found = b;
         break outer;
       }
@@ -109,7 +107,7 @@ function buildGroupSubmissionString({ groupNum, blocks, container, existingAnswe
   for (const block of (blocks || [])) {
     if (block?.type !== 'question') continue;
 
-    const qid = `${block.groupId}${block.id}`;
+    const qid = questionKey(block);
 
     const textEl = container?.querySelector(`textarea[data-response-key="${qid}"]`);
     const textVal =
@@ -186,34 +184,6 @@ function isCodeOnlyByBlock(block) {
   return anyCode && !hasText && !hasTable;
 }
 
-function isCodeOnlyQuestion(block, qid, container, existingAnswers) {
-  // If the parser says there is a text/table response, it's not code-only
-  if (block?.hasTextResponse || block?.hasTableResponse) return false;
-
-  // If there are authored code blocks, treat as code-only
-  const anyAuthoredCode =
-    (block?.pythonBlocks?.length || 0) > 0 ||
-    (block?.turtleBlocks?.length || 0) > 0 ||
-    (block?.cppBlocks?.length || 0) > 0 ||
-    (block?.codeBlocks?.length || 0) > 0;
-
-  if (anyAuthoredCode) return true;
-
-  // Fallback: if DOM has code textareas for this qid and no base textarea, treat as code-only
-  const hasBaseTA = !!container?.querySelector?.(`textarea[data-response-key="${qid}"]`);
-  const codeTAs = container?.querySelectorAll?.(`textarea[data-response-key^="${qid}code"]`);
-  const hasCodeTA = (codeTAs?.length || 0) > 0;
-
-  if (!hasBaseTA && hasCodeTA) return true;
-
-  // Fallback: if DB has code keys for this qid and no base answer key, treat as code-only
-  const hasBaseInDB = existingAnswers && Object.prototype.hasOwnProperty.call(existingAnswers, qid);
-  const hasCodeInDB = existingAnswers && Object.keys(existingAnswers).some(k => k.startsWith(`${qid}code`));
-
-  return !hasBaseInDB && !!hasCodeInDB;
-}
-
-
 // NEW: pretty formatting for countdown
 function formatRemainingSeconds(sec) {
   if (sec == null || sec < 0) return '';
@@ -238,7 +208,8 @@ function stripHtml(s = '') {
     .replace(/<\/?[A-Za-z][A-Za-z0-9-]*(\s[^<>]*?)?>/g, '');
 }
 
-export default function RunActivityPage({
+function RunActivity({
+  user,
   setRoleLabel,
   setStatusText,
   groupMembers,
@@ -247,7 +218,6 @@ export default function RunActivityPage({
   setActiveStudentId,
 }) {
   const [viewMode, setViewMode] = useState('latest');
-  const { user, loading } = useUser();
 
   const canViewHistory =
     user?.role === 'root' ||
@@ -258,36 +228,6 @@ export default function RunActivityPage({
 
   const effectiveViewMode = canViewHistory ? viewMode : 'latest';
 
-  function emitTextAIState(socketInstance, qid, { f1, fm, af }) {
-    if (!socketInstance || !instanceId || !user?.id) return;
-
-    if (f1 !== undefined) {
-      socketInstance.emit('response:update', {
-        instanceId,
-        responseKey: `${qid}F1`,
-        value: f1 ?? '',
-        answeredBy: user.id,
-      });
-    }
-
-    if (fm !== undefined) {
-      socketInstance.emit('response:update', {
-        instanceId,
-        responseKey: `${qid}FM`,
-        value: fm ?? '',
-        answeredBy: user.id,
-      });
-    }
-
-    if (af !== undefined) {
-      socketInstance.emit('response:update', {
-        instanceId,
-        responseKey: `${qid}AF`,
-        value: af ?? '',
-        answeredBy: user.id,
-      });
-    }
-  }
   function baseQidFromResponseKey(key) {
     const k = String(key || '').toLowerCase();
 
@@ -340,8 +280,13 @@ export default function RunActivityPage({
   const infoBubbleSessionRef = useRef(createInfoBubbleSession());
 
   const [activity, setActivity] = useState(null);
+  const [refused, setRefused] = useState(null); // why the activity cannot be opened now
+  // The server keeps a test's questions back until it starts.
+  const [questionsLoaded, setQuestionsLoaded] = useState(false);
+  const [closedAt, setClosedAt] = useState(null); // the end of a test this student never took
+  const clockOffsetRef = useRef(0); // the server's time minus this computer's
   const activityMode = activity?.meta?.mode || activity?.mode || 'group';
-  const isPlaygroundMode = activityMode === 'demo' || activityMode === 'playground';
+  const isDemoMode = activityMode === 'demo';
   // Practice runs like a test: submit the whole thing for a grade with
   // feedback, then "Clear and Retry" to take it again.
   const isPracticeMode = activityMode === 'practice';
@@ -372,15 +317,7 @@ export default function RunActivityPage({
   const [isSubmitting, setIsSubmitting] = useState(false);
 
 
-  // per-group “ignore AI, let me continue” overrides
-  const [overrideGroups, setOverrideGroups] = useState({});
-  const [canBypassGroups, setCanBypassGroups] = useState({});
-  // { [groupIndex]: true }
-
-  // Access-code gate: students must enter the professor's code before the exam unlocks.
-  const [codeVerified, setCodeVerified] = useState(() => {
-    try { return !!sessionStorage.getItem(`accessCode:${instanceId}`); } catch { return false; }
-  });
+  // Access-code gate: the server gives out the questions once the code is entered.
   const [codeInput, setCodeInput] = useState('');
   const [codeError, setCodeError] = useState('');
   const [codeChecking, setCodeChecking] = useState(false);
@@ -617,7 +554,7 @@ export default function RunActivityPage({
     user,
     activeStudentId,
     activity,
-    isPlaygroundMode,
+    isDemoMode,
     isTestMode,
     isAssignmentMode,
   });
@@ -690,6 +627,10 @@ export default function RunActivityPage({
     loadResponses: loadPersistedResponses,
     canRefreshInstanceMetadata,
     setActivity,
+    setRefused,
+    setQuestionsLoaded,
+    setClosedAt,
+    clockOffsetRef,
     setActiveStudentId,
     setGroupMembers,
     setExistingAnswers,
@@ -749,6 +690,10 @@ export default function RunActivityPage({
     console.log('[RUN] testWindow:', testWindow);
   }, [testWindow]);
 
+  const waitingForQuestions = isStudent && !!testWindow && !questionsLoaded;
+  // Until the instructor gives the test another time.
+  const missedTest = waitingForQuestions && closedAt === testWindow.end.getTime();
+  const needsCode = asksForCode(activity, { isStudent, over: timeExpired });
 
   /* useEffect(() => {
      if (!isTestMode || !testWindow) {
@@ -837,7 +782,7 @@ export default function RunActivityPage({
     for (const g of groups) {
       for (const b of g.content || []) {
         if (b?.type !== 'question') continue;
-        const qid = `${b.groupId}${b.id}`;
+        const qid = questionKey(b);
         const { hasAnyScore, earnedTotal, maxTotal } = getQuestionScores(qid, b);
         if (!hasAnyScore) continue;
         if (Number.isFinite(earnedTotal)) earned += earnedTotal;
@@ -914,7 +859,7 @@ export default function RunActivityPage({
   function findQuestionBlockByQid(qid) {
     for (const g of groups) {
       for (const b of [g.intro, ...(g.content || [])]) {
-        if (b?.type === 'question' && `${b.groupId}${b.id}` === qid) return b;
+        if (b?.type === 'question' && questionKey(b) === qid) return b;
       }
     }
     return null;
@@ -976,7 +921,7 @@ export default function RunActivityPage({
   }
 
   async function fetchQuestionGradePreview(block) {
-    const qid = `${block.groupId}${block.id}`;
+    const qid = questionKey(block);
     const payloadContainer = document;
     const { questions } = buildTestSubmissionPayload([block], payloadContainer, existingAnswers);
     const payload = questions?.[0];
@@ -1023,11 +968,12 @@ export default function RunActivityPage({
     };
   }
 
-  const socket = useRunActivitySync({
+  const { socket, signedOut, isDemoGuest } = useRunActivitySync({
     enableLiveSync: canUseLiveSync,
     instanceId,
     user,
     groups,
+    waitingForQuestions,
     canPollActiveStudent,
     canSendHeartbeat,
     progressStatus: activity?.progress_status,
@@ -1041,6 +987,28 @@ export default function RunActivityPage({
     setFollowupsShown,
     findQuestionBlockByQid,
     dirtyKeysRef,
+    // Catch up on what the group did while the connection was down. Not for
+    // someone who is typing here: a load could replace work not saved yet.
+    onRejoined: () => {
+      if (!isActive && !canSaveInstructorScores) loadActivityRef.current();
+    },
+  });
+
+  // Group activities only: tests, labs and practice are graded elsewhere.
+  const isCoached = groups.length > 0 && !isTestMode && !isAssignmentMode && !isDemoMode && !isSandbox;
+  const hasCurrentQuestions = isCoached && groupQuestions(groups[currentGroupIndex]).length > 0;
+  const isRunning = !activityEnded && String(activity?.progress_status || '').toLowerCase() !== 'completed';
+  const sandboxCoachingRef = useRef({}); // what a sandbox check needs to know of the last one
+  const coaching = useCoaching({
+    instanceId,
+    socket,
+    show: isCoached && canUseLiveSync,
+    tick: isCoached && canSendHeartbeat && isRunning,
+    groupNum: hasCurrentQuestions ? currentGroupIndex + 1 : null,
+    plan: hasCurrentQuestions ? sectionPlan(groups, currentGroupIndex) : null,
+    autoMoveOn: isCoached && isActive && isStudent && isRunning && !activityPaused,
+    busy: isSubmitting,
+    onTimeUp: () => handleSubmit('time'),
   });
 
   // An AI turn the active student just completed. The row is already persisted
@@ -1119,7 +1087,7 @@ export default function RunActivityPage({
     if (student) {
       setActiveStudentName(student.name);
     } else {
-      fetch(`${API_BASE_URL}/api/users/${activeStudentId}`)
+      fetch(`${API_BASE_URL}/api/users/${activeStudentId}`, { credentials: 'include' })
         .then((res) => res.json())
         .then((userData) => setActiveStudentName(userData.name || '(unknown)'))
         .catch(() => setActiveStudentName('(unknown)'));
@@ -1170,31 +1138,14 @@ export default function RunActivityPage({
     const { start, end } = testWindow;
 
     const tick = () => {
-      const now = new Date();
-      const isSubmittedNow = !!activity?.submitted_at;   // ✅ not stale
-
-      let lockedBefore = false;
-      let lockedAfter = isSubmittedNow;                  // ✅ DB truth only
-      let remainingSeconds = 0;
-
-      if (!isSubmittedNow) {
-        if (now < start) {
-          lockedBefore = true;
-          remainingSeconds = Math.max(0, Math.floor((start.getTime() - now.getTime()) / 1000));
-        } else {
-          lockedBefore = false;
-          remainingSeconds = Math.max(0, Math.floor((end.getTime() - now.getTime()) / 1000));
-        }
-      } else {
-        lockedBefore = false;
-        remainingSeconds = 0;
-      }
-
-      setTestLockState({ lockedBefore, lockedAfter, remainingSeconds });
-
-      // ✅ derive expiration solely from remainingSeconds + submitted state
-      const expiredNow = !isSubmittedNow && !lockedBefore && remainingSeconds === 0;
-      setTimeExpired(expiredNow);
+      const { expired, ...lockState } = testClock({
+        start,
+        end,
+        submitted: !!activity?.submitted_at, // DB truth only
+        now: Date.now() + clockOffsetRef.current,
+      });
+      setTestLockState(lockState);
+      setTimeExpired(expired);
     };
 
     tick();
@@ -1202,6 +1153,12 @@ export default function RunActivityPage({
     return () => clearInterval(id);
   }, [isTestMode, testWindow, activity?.submitted_at]);
 
+  // The test has started and its questions are not here yet: ask until they are.
+  const mustAskForQuestions = waitingForQuestions && !missedTest && !needsCode && !testLockState.lockedBefore && testLockState.remainingSeconds != null;
+  useEffect(() => {
+    if (!mustAskForQuestions) return undefined;
+    return keepAsking(() => loadActivityRef.current());
+  }, [mustAskForQuestions, instanceId]);
 
   // ✅ Auto-submit exactly once when time expires (test mode only)
   // MUST be top-level (not nested)
@@ -1210,13 +1167,14 @@ export default function RunActivityPage({
     if (!isStudent) return;
     if (!!activity?.submitted_at) return;        // use DB truth
     if (testLockState.lockedBefore) return;
+    if (!questionsLoaded) return; // or an empty test would be handed in
     if (!timeExpired) return;
     if (autoSubmitted) return;
 
     (async () => {
       try {
         setAutoSubmitted(true);
-        await handleSubmit(false); // uses your TEST MODE PATH
+        await handleSubmit(); // uses your TEST MODE PATH
       } catch (err) {
         console.error('Auto-submit failed:', err);
         // don't retry in a loop
@@ -1228,6 +1186,7 @@ export default function RunActivityPage({
     isStudent,
     activity?.submitted_at,
     testLockState.lockedBefore,
+    questionsLoaded,
     timeExpired,
     autoSubmitted,
     instanceId,
@@ -1244,7 +1203,8 @@ export default function RunActivityPage({
       !!instanceId &&
       !activity?.submitted_at &&
       !testLockState.lockedBefore &&
-      (!activity?.has_access_code || codeVerified);
+      questionsLoaded &&
+      !needsCode;
 
     if (!canMonitor) return undefined;
 
@@ -1272,7 +1232,7 @@ export default function RunActivityPage({
         if (result.action === 'submit') {
           focusAutoSubmitRef.current = true;
           setFocusWarning('Your test is being submitted because you left the exam window a second time.');
-          await handleSubmit(false);
+          await handleSubmit();
           return;
         }
 
@@ -1299,9 +1259,9 @@ export default function RunActivityPage({
     instanceId,
     activity?.submitted_at,
     activity?.test_focus_enforcement,
-    activity?.has_access_code,
+    needsCode,
     testLockState.lockedBefore,
-    codeVerified,
+    questionsLoaded,
   ]);
 
 
@@ -1369,14 +1329,6 @@ export default function RunActivityPage({
     }
   }
 
-  if (loading) {
-    return (
-      <Container className="mt-4">
-        <Spinner animation="border" />
-      </Container>
-    );
-  }
-
   if (!user) {
     return (
       <Container className="mt-4">
@@ -1384,231 +1336,6 @@ export default function RunActivityPage({
       </Container>
     );
   }
-
-  async function evaluateResponseWithAI(
-    questionBlock,
-    studentAnswer,
-    {
-      forceFollowup = false,
-      groupNum,                 // REQUIRED: runtime group number (completed_groups+1)
-      retriesRequired = 1,      // OPTIONAL: global retry count
-      submissionString = "",    // REQUIRED: stable per-click fingerprint
-      answeredByUserId,         // OPTIONAL: user.id
-    } = {}
-  ) {
-    // ✅ TEST MODE: no AI feedback at all
-    if (isTestMode) {
-      return {
-        accepted: true,
-        feedback: null,
-        canContinue: true,
-        retryCount: null,
-        retriesRequired: null,
-        decision: 'accepted',
-      };
-    }
-    if (!canRunAI) {
-      return {
-        accepted: true,
-        feedback: null,
-        canContinue: true,
-        retryCount: null,
-        retriesRequired: null,
-        decision: 'accepted',
-      };
-    }
-
-    const qid = `${questionBlock.groupId}${questionBlock.id}`;
-    const qText = getQuestionText(questionBlock, qid);
-
-    // ✅ If sheet disables AI, DO NOT CALL AI. Treat as accepted.
-    if (
-      isLockedFU(qid) ||
-      isNoAI(questionBlock?.followups?.[0]) ||
-      isNoAI(questionBlock?.feedback?.[0])
-    ) {
-      console.log('[EVAL SKIP] AI disabled for question', { qid });
-      return {
-        accepted: true,
-        feedback: null,
-        canContinue: true,
-        retryCount: null,
-        retriesRequired: null,
-        decision: 'accepted',
-      };
-    }
-
-    const codeContext = [
-      ...(questionBlock.pythonBlocks || []).map((b) => b.content),
-      ...(questionBlock.turtleBlocks || []).map((b) => b.content),
-      ...(questionBlock.cppBlocks || []).map((b) => b.content),
-      ...(questionBlock.codeBlocks || []).map((b) => b.content),
-    ]
-      .filter(Boolean)
-      .join('\n\n');
-
-    const instanceIdNum = Number(instanceId);          // from useParams
-
-
-    const body = {
-      qid,
-      questionText: qText,
-      responseMode: questionBlock.responseMode || 'answer',
-      studentAnswer,
-      sampleResponse: questionBlock.samples?.[0] || '',
-      feedbackPrompt: questionBlock.feedback?.[0] || '',
-      followupPrompt: questionBlock.followups?.[0] || '',
-      forceFollowup,
-      context: {
-        activitycontext: activity?.activitycontext || 'Unnamed Activity',
-        studentLevel: activity?.studentlevel || 'intro',
-      },
-      guidance: activity?.aicodeguidance || '',
-      activityAiMode: activity?.meta?.aiMode || 'no-positive',
-      questionAiMode: questionBlock?.aiMode || '',
-      hasTableResponse: questionBlock?.hasTableResponse === true,
-      activityLanguage: activity?.language || activity?.meta?.language || '',
-      codeContext,
-
-      // ✅ retry gate inputs
-      instanceId: instanceIdNum,
-      groupNum: Number(groupNum),
-      answeredByUserId: Number(answeredByUserId ?? user?.id),
-      // Zero is a meaningful policy: show any AI guidance, but never block
-      // progression for a retry. Do not collapse it to the default of one.
-      retriesRequired: Number.isFinite(Number(retriesRequired))
-        ? Math.max(0, Number(retriesRequired))
-        : 1,
-      submissionString: String(submissionString || ""),
-      dryRun: !canPersistAIResults,
-
-      // Timer pressure: let AI ease up when time is running low
-      timerRemainingMs:
-        sectionTimer?.visible && !sectionTimer?.paused
-          ? Math.max(0, sectionTimer.remainingMs ?? 0)
-          : null,
-      timerDurationMs:
-        sectionTimer?.visible ? (sectionTimer.durationMs ?? null) : null,
-    };
-
-    try {
-      const t0 = performance.now();
-      const url = `${API_BASE_URL}/api/ai/evaluate-response`;
-
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 20000);
-      let res;
-      try {
-        res = await fetch(url, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          credentials: 'include',
-          body: JSON.stringify(body),
-          signal: controller.signal,
-        });
-      } finally {
-        clearTimeout(timeoutId);
-      }
-
-
-      const raw = await res.text();
-
-      // (1) Remove this block entirely (it’s wrong position)
-      // if (data?.accepted === true || data?.canContinue === true) { ... }
-
-      // ✅ if backend returns an error, treat as failure
-      if (!res.ok) {
-        console.error('[EVAL HTTP ERROR]', {
-          qid,
-          status: res.status,
-          rawHead: raw.slice(0, 200),
-        });
-        throw new Error(`evaluate-response failed ${res.status}`);
-      }
-
-      let data = null;
-      try {
-        data = raw ? JSON.parse(raw) : null;
-      } catch (e) {
-        console.error('[EVAL JSON parse failed]', {
-          qid,
-          status: res.status,
-          rawHead: raw.slice(0, 200),
-        });
-        throw e;
-      }
-
-      // Fail closed: only an explicit server acceptance completes a question.
-      // A malformed response must not become a silent pass.
-      const accepted = data?.accepted === true;
-
-      const feedback =
-        typeof data?.feedback === 'string' && data.feedback.trim()
-          ? data.feedback.trim()
-          : null;
-
-      const canContinue = data?.canContinue === true;
-
-      const retryCount = Number.isFinite(Number(data?.retryCount))
-        ? Number(data.retryCount)
-        : null;
-
-      const retriesRequiredOut = Number.isFinite(Number(data?.retriesRequired))
-        ? Number(data.retriesRequired)
-        : null;
-      const decision = ['accepted', 'revise'].includes(data?.decision)
-        ? data.decision
-        : (accepted ? 'accepted' : 'revise');
-
-      // If the section timer has expired, never deadlock the group — let them move on
-      const timerExpired =
-        sectionTimer?.visible && (sectionTimer.remainingMs ?? Infinity) <= 0;
-
-      return {
-        accepted,
-        // A timer expiring must not hide revision guidance.  It only means the
-        // student may explicitly continue despite a revise decision.  Hiding
-        // the message here created the confusing "blocked with no feedback"
-        // state for an incorrect answer.
-        feedback,
-        canContinue: timerExpired ? true : canContinue,
-        retryCount,
-        retriesRequired: retriesRequiredOut,
-        decision,
-      };
-
-      // ✅ IMPORTANT: this function MUST NOT write to `answers` here.
-      return {
-        accepted: true,
-        feedback: '(AI unavailable; continuing)',
-        canContinue: false,
-        retryCount: null,
-        retriesRequired: null,
-      };
-
-    } catch (err) {
-      console.error('[EVAL ERROR response]', {
-        qid,
-        name: err?.name,
-        msg: err?.message,
-      });
-
-      // Do not silently pass work when evaluation is unavailable. Preserve the
-      // normal revise state and let the existing explicit Continue workflow
-      // handle a temporary outage.
-      return {
-        accepted: false,
-        decision: 'revise',
-        feedback: 'AI feedback is temporarily unavailable. Please try again or continue when that option is available.',
-        canContinue: true,
-        done: false,
-        retryCount: null,
-        retriesRequired: null,
-        skipped: false,
-      };
-    }
-  } // <-- closes evaluateResponseWithAI
-
 
   // What the AI grader reads for a question's written part. A question can ask
   // for a table and a written answer together; both must reach the grader, not
@@ -1632,7 +1359,7 @@ export default function RunActivityPage({
         const cells = table.rows[row].map((cell, col) => {
           if (cell.type === 'static') return cell.content || '';
           if (cell.type === 'input') {
-            const key = `${block.groupId}${block.id}table${t}cell${row}_${col}`;
+            const key = `${questionKey(block)}table${t}cell${row}_${col}`;
             const domVal = container.querySelector(`[data-response-key="${key}"]`)?.value?.trim() || '';
             const val = domVal || existingAnswers?.[key]?.response?.trim() || '';
             return val;
@@ -1739,7 +1466,7 @@ export default function RunActivityPage({
     for (const block of blocks) {
       if (block.type !== 'question') continue;
 
-      const qid = `${block.groupId}${block.id}`;
+      const qid = questionKey(block);
       const questionText = getQuestionText(block, qid);
 
       // 1) Base written/text response (if any)
@@ -2017,18 +1744,108 @@ export default function RunActivityPage({
     });
     return answers;
   }
-  async function handleSubmit(forceOverride = false, targetGroupIndex = null) {
-    const attemptParts = [];
-    let retriesRequired = 1;
+  /**
+   * One question's work, as { kind, answer, output, codeContext, files, missing }.
+   * What must be saved is added to `answers`. `missing` says what is still to do.
+   * A question with a written or table answer is judged on that; only a question
+   * with nothing but code is judged on its program.
+   */
+  function collectGroupQuestion(block, qid, container, answers) {
+    const cells = collectQuestionCodeBlocks(block, qid, container, existingAnswers);
+    cells.forEach(({ key, code }) => { answers[key] = code; });
+    const output = [...container.querySelectorAll(`[data-output-key^="${qid}output"]`)]
+      .map((el) => (el.textContent || '').trim()).filter(Boolean).join('\n') ||
+      String(existingAnswers?.[`${qid}output`]?.response ?? '').trim();
+
+    if (isGroupCodeOnlyQuestion(block)) {
+      const code = String(cells.at(-1)?.code ?? '').trim();
+      const files = supportingFilesForAi();
+      if (!code) return { kind: 'code', answer: '', missing: 'Unanswered: add or change code before submitting.' };
+      // The work may be all in the activity files this code uses (the box is
+      // only a test), so an edit there counts as a change too.
+      const changed = cells.some(({ code: now, template }) => normalizeCode(now) !== normalizeCode(template || '')) ||
+        editedFilesUsedBy(
+          cells.map((cell) => cell.code).join('\n'),
+          (block?.codeBlocks ?? []).at(-1)?.includeFiles,
+          fileContentsRef.current || {},
+          collectStarterFiles(preamble, groups)
+        ).length > 0;
+      return {
+        kind: 'code', answer: code, output, files,
+        missing: changed ? null : 'Unanswered: change the starter program to solve the task, then submit.',
+      };
+    }
+
+    const written =
+      String(container.querySelector(`[data-response-key="${qid}"]`)?.value ?? '').trim() ||
+      String(existingAnswers?.[qid]?.response ?? '').trim();
+    let hasTable = false;
+    (block.tableBlocks || []).forEach((table, t) => {
+      table.rows.forEach((row, r) => row.forEach((cell, c) => {
+        if (cell.type !== 'input') return;
+        const key = `${qid}table${t}cell${r}_${c}`;
+        const value = container.querySelector(`[data-response-key="${key}"]`)?.value?.trim() || '';
+        if (value) { answers[key] = value; hasTable = true; }
+      }));
+    });
+    const table = block.hasTableResponse && hasTable ? buildMarkdownTableFromBlock(block, container) : '';
+    const answer = table ? combineTableAndText(written, table) : written;
+    // The text box must not be overwritten with the table when there is text.
+    if (answer) answers[qid] = written || answer;
+    return {
+      kind: 'text', answer, output,
+      codeContext: cells.map((cell) => cell.code).filter(Boolean).join('\n\n'),
+      codeChanged: cells.some(({ code, template }) => normalizeCode(code) !== normalizeCode(template || '')),
+      missing: answer ? null : 'Unanswered: enter a response before submitting.',
+    };
+  }
+
+  // What the group sees above its questions: the introduction, and code and
+  // output that belong to no single question.
+  function groupMaterial(container, group, questions) {
+    const boxes = [...container.querySelectorAll('textarea[data-response-key]')]
+      .filter((el) => /^\d+code\d+$/.test(el.getAttribute('data-response-key') || ''))
+      .map((el) => el.value);
+    const code = boxes.length ? boxes : (group?.content || [])
+      .filter((block) => GROUP_CODE_TYPES.includes(block?.type)).map((block) => block.content);
+    const output = [...container.querySelectorAll('[data-output-key]')]
+      .filter((el) => !questions.some(({ qid }) => (el.getAttribute('data-output-key') || '').startsWith(`${qid}output`)))
+      .map((el) => (el.textContent || '').trim());
+    const part = (title, list) => {
+      const text = list.filter((item) => String(item || '').trim()).join('\n\n');
+      return text ? `${title}:\n${text}` : '';
+    };
+    return [
+      part('Introduction', [group?.intro?.content]),
+      part('Code', code),
+      part('Output the group saw', output),
+    ].filter(Boolean).join('\n\n');
+  }
+
+  // Remarks under single questions, from before the group had one reply.
+  function clearShownFeedback(qids) {
+    const without = (prev) => Object.fromEntries(
+      Object.entries(prev).filter(([key]) => !qids.some((qid) => key === qid || key.startsWith(`${qid}code`)))
+    );
+    setTextFeedbackShown(without);
+    setCodeFeedbackShown(without);
+    setFollowupsShown(without);
+  }
+
+  /**
+   * trigger (group activities): 'check' (Submit), 'continue' (their button) or
+   * 'time' (the page takes the group on). Tests, labs and practice ignore it.
+   */
+  async function handleSubmit(trigger = 'check', targetGroupIndex = null) {
     let groupNum;
     let submitGroupIndex = null;
     if (isSubmitting) return;
-    // ✅ PLAYGROUND MODE: skip ALL evaluation logic
+    // ✅ DEMO MODE: skip ALL evaluation logic
     if (isSubmitting) return;
     setSubmitAlert(null);
     setIsSubmitting(true);
 
-    if (isPlaygroundMode) {
+    if (isDemoMode) {
       try {
         const container = document.querySelector('[data-current-group="true"]');
         if (!container) return;
@@ -2068,7 +1885,7 @@ export default function RunActivityPage({
             : prev
         );
       } catch (e) {
-        console.error('Playground submit failed:', e);
+        console.error('Demo submit failed:', e);
       } finally {
         setIsSubmitting(false);
       }
@@ -2081,36 +1898,6 @@ export default function RunActivityPage({
     let container = null;
     let blocks = null;
     const useTestSubmissionFlow = (isTestMode && canSubmitTest) || (isAssignmentMode && canSubmitAssignment);
-    function clearCodeFeedbackForQid(qid, codeCells) {
-      setCodeFeedbackShown((prev) => {
-        const next = { ...prev };
-        // Clear all known code cell keys for this question
-        (codeCells || []).forEach(({ key }) => {
-          delete next[key];          // or: next[key] = null;
-        });
-
-        // Safety net: clear any lingering keys that match the prefix
-        Object.keys(next).forEach((k) => {
-          if (k.startsWith(`${qid}code`)) delete next[k];
-        });
-
-        return next;
-      });
-
-      // Also clear observer-side echo if you want
-      if (socket && instanceId) {
-        (codeCells || []).forEach(({ key }) => {
-          socket.emit('feedback:update', {
-            instanceId,
-            responseKey: key,
-            feedback: null,
-            followup: null,
-          });
-        });
-      }
-    }
-
-
     // ✅ TEST MODE: collect from the whole page + all question blocks
     if (useTestSubmissionFlow) {
       container = document;
@@ -2148,13 +1935,6 @@ export default function RunActivityPage({
       const completedCount = Number(activity?.completed_groups ?? 0);
       groupNum = isSandbox ? submitGroupIndex + 1 : completedCount + 1; // ✅ 1-based, ALWAYS
 
-      // Preserve an explicit \retries{0}. It means feedback may be shown,
-      // but a rejected answer can continue immediately.
-      const configuredRetries = Number(currentGroup?.intro?.retriesRequired);
-      retriesRequired = Number.isFinite(configuredRetries)
-        ? Math.max(0, configuredRetries)
-        : 1;
-
       blocks = [currentGroup.intro, ...currentGroup.content];
 
       groupSubmissionString = buildGroupSubmissionString({
@@ -2173,7 +1953,7 @@ export default function RunActivityPage({
         blocksLen: blocks?.length,
         qids: (blocks || [])
           .filter(b => b?.type === 'question')
-          .map(b => `${b.groupId}${b.id}`),
+          .map(b => questionKey(b)),
       });*/
     }
 
@@ -2236,735 +2016,85 @@ export default function RunActivityPage({
       return; // 🚪 do not run learning-mode group logic
     }
 
-    // ---------- ORIGINAL LEARNING-MODE PATH ----------
+    // ---------- GROUP ACTIVITIES ----------
+    // Save the work, ask for coaching on the whole question group, and go on
+    // when the server says so (server/coaching/).
+    const group = groups[submitGroupIndex];
+    const leaving = trigger !== 'check';
     const answers = {};
-    const missingRequired = [];
-    const missingRequiredMap = {};
-    const pendingRevision = [];
-
-    for (let block of blocks) {
-      if (block.type !== 'question') continue;
-
-      const qid = `${block.groupId}${block.id}`;
-      const qText = getQuestionText(block, qid);
-      // IMPORTANT:
-      // - In TEST mode, do NOT apply the "simple policy" here.
-      //   Tests must collect EVERYTHING (text + tables + code + outputs) for grading.
-      // - In GROUP mode, apply the simple policy:
-      //     code-only => evaluate code
-      //     any text/table => default to text (do not evaluate code)
-      const codeOnly = isTestMode
-        ? isCodeOnlyQuestion(block, qid, container, existingAnswers) // preserve existing test behavior
-        : ((block?.hasTextResponse || block?.hasTableResponse)
-          ? false
-          : ((block?.pythonBlocks?.length || 0) > 0 ||
-            (block?.cppBlocks?.length || 0) > 0 ||
-            (block?.codeBlocks?.length || 0) > 0));
-
-
-      // ---- DEBUG: caller-side verdict + quick evidence ----
-      const dbgTextTA = container?.querySelector(
-        `textarea[data-response-key="${qid}"]`
-      );
-
-      const dbgCodeTAs = container?.querySelectorAll(
-        `textarea[data-response-key^="${qid}code"]`
-      );
-
-      /*console.log('[RUNDBG] codeOnly verdict', {
-        qid,
-        codeOnly,
-        blockFlags: {
-          hasTextResponse: !!block?.hasTextResponse,
-          hasTableResponse: !!block?.hasTableResponse,
-          pythonBlocks: block?.pythonBlocks?.length || 0,
-          turtleBlocks: block?.turtleBlocks?.length || 0,
-          cppBlocks: block?.cppBlocks?.length || 0,
-          codeBlocks: block?.codeBlocks?.length || 0,
-        },
-        domEvidence: {
-          hasTextTA: !!dbgTextTA,
-          textLen: dbgTextTA?.value?.trim()?.length || 0,
-          codeTAcount: dbgCodeTAs?.length || 0,
-          codeLens: dbgCodeTAs ? Array.from(dbgCodeTAs).map((t) => (t.value || '').length) : [],
-        },
-      });*/
-
-
-
-      const textEl = container.querySelector(
-        `textarea[data-response-key="${qid}"]`
-      );
-      const codeTAs = container.querySelectorAll(
-        `textarea[data-response-key^="${qid}code"]`
-      );
-      const tableEls = container.querySelectorAll(
-        `[data-response-key^="${qid}table"]`
-      );
-
-      const ansKeys = Object.keys(existingAnswers || {}).filter(k =>
-        k.startsWith(qid)
-      );
-      const refKeys = Object.keys(codeByKeyRef.current || {}).filter(k =>
-        k.startsWith(`${qid}code`)
-      );
-
-      /*dbg(`Q ${qid} presence`, {
-        hasTextEl: !!textEl,
-        textLen: textEl?.value?.trim()?.length || 0,
-        codeTAcount: codeTAs.length,
-        tableCount: tableEls.length,
-        ansKeys,
-        refKeys,
-        domCodePreview: Array.from(codeTAs).map(ta => ({
-          key: ta.getAttribute('data-response-key'),
-          len: (ta.value || '').length,
-          head: (ta.value || '').slice(0, 40),
-        })),
-        blockFlags: {
-          hasTextResponse: !!block?.hasTextResponse,
-          hasTableResponse: !!block?.hasTableResponse,
-          pythonBlocks: block?.pythonBlocks?.length || 0,
-          turtleBlocks: block?.turtleBlocks?.length || 0,
-        },
-      });*/
-      const textAnswer = (textEl?.value ?? '').trim();
-      const shouldEvalText = !isTestMode && !codeOnly && !!textEl;  // code+text AND text-only both land here
-
-      /*console.log('[RUNDBG] eval gate', {
-        qid,
-        isTestMode,
-        codeOnly,
-        hasTextEl: !!textEl,
-        textLen: textAnswer.length,
-        shouldEvalText,
-      });*/
-
-      // ---------- CODE-ONLY PATH ----------
-      if (codeOnly) {
-        const attemptsKey = `${qid}attempts`;
-        const prevAttempts = Number(
-          existingAnswers[attemptsKey]?.response || 0
-        );
-
-        const codeCells = collectQuestionCodeBlocks(
-          block,
-          qid,
-          container,
-          existingAnswers
-        );
-
-        let changed = false;
-        if (codeCells.some((c) => c.template && c.template.length)) {
-          changed = codeCells.some(
-            ({ code, template }) =>
-              normalizeCode(code) !== normalizeCode(template)
-          );
-        } else {
-          changed = codeCells.some(
-            ({ code }) => normalizeCode(code).length > 0
-          );
-        }
-
-        // The work may be all in the activity files this code uses (the box
-        // is only a test), so an edit there counts as a change too.
-        if (!changed) {
-          const lastBox = (block?.codeBlocks ?? []).at(-1);
-          changed = editedFilesUsedBy(
-            codeCells.map((c) => c.code).join('\n'),
-            lastBox?.includeFiles,
-            fileContentsRef.current || {},
-            collectStarterFiles(preamble, groups)
-          ).length > 0;
-        }
-
-        if (!changed) {
-          const msg = 'Modify the starter program to solve the task, then submit again.';
-          const targetKey = codeCells[0]?.key || `${qid}code1`;
-
-          setCodeFeedbackShown((prev) => ({ ...prev, [targetKey]: msg }));
-
-          // optional: broadcast to observers
-          if (socket && instanceId) {
-            socket.emit('feedback:update', {
-              instanceId,
-              responseKey: targetKey,
-              feedback: msg,
-              followup: null,
-            });
-          }
-
-          answers[`${qid}S`] = 'inprogress';
-          missingRequired.push(`${qid} (code not changed)`);
-          missingRequiredMap[qid] = 'Unanswered: modify the code before submitting.';
-          answers[`${qid}CodeFeedback`] = msg;
-          answers[`${qid}CodeAccepted`] = 'false';
-          answers[`${qid}CodeCanContinue`] = 'false';
-          answers[`${qid}CodeRetryCount`] = '';
-          answers[`${qid}CodeRetriesRequired`] = '';
-          answers[`${qid}CodeSubmissionString`] = groupSubmissionString;
-
-          codeCells.forEach(({ key, code }) => (answers[key] = code));
-          continue;
-        }
-
-
-        codeCells.forEach(({ key, code }) => (answers[key] = code));
-
-        // ✅ AI should evaluate ONLY the most recent code block (last one)
-        const lastCell = codeCells[codeCells.length - 1];
-        const studentCode = String(lastCell?.code ?? '').trim();
-
-        const lang =
-          pickLangForBlock(block, studentCode) ||
-          detectLanguageFromCode(studentCode) ||
-          'python';
-
-        attemptParts.push({
-          qid,
-          type: 'code',
-          lang,
-          v: studentCode,
-        });
-
-        if (!studentCode) {
-          const msg =
-            'Please write or modify the starter code, then submit again.';
-          setFollowupsShown((prev) => ({ ...prev, [qid]: msg }));
-          answers[`${qid}S`] = 'inprogress';
-          missingRequired.push(`${qid} (no code)`);
-          missingRequiredMap[qid] = 'Unanswered: add or modify code before submitting.';
-          answers[`${qid}CodeFeedback`] = msg;
-          answers[`${qid}CodeAccepted`] = 'false';
-          answers[`${qid}CodeCanContinue`] = 'false';
-          answers[`${qid}CodeRetryCount`] = '';
-          answers[`${qid}CodeRetriesRequired`] = '';
-          answers[`${qid}CodeSubmissionString`] = groupSubmissionString;
-
-          continue;
-        }
-
-        if (isTestMode) {
-          answers[`${qid}CodeFeedback`] = '';
-          answers[`${qid}CodeAccepted`] = 'true';
-          answers[`${qid}CodeCanContinue`] = 'false';
-          answers[`${qid}CodeRetryCount`] = '';
-          answers[`${qid}CodeRetriesRequired`] = '';
-          answers[`${qid}CodeSubmissionString`] = groupSubmissionString;
-          continue;
-        }
-
-        // ✅ collect observed output for this question
-        const outputEls = container.querySelectorAll(
-          `[data-output-key^="${qid}output"]`
-        );
-
-        let combinedOutput = '';
-        outputEls.forEach((el) => {
-          const text = (el.textContent || '').trim();
-          if (text) {
-            combinedOutput += (combinedOutput ? '\n' : '') + text;
-          }
-        });
-
-        const outputText =
-          combinedOutput ||
-          String(existingAnswers?.[`${qid}output`]?.response ?? '').trim();
-
-        try {
-          const evalUrl = `${API_BASE_URL}/api/ai/evaluate-code`;
-
-          const payload = {
-            questionText: qText,
-            studentCode,
-            codeVersion: qid,
-            lang,
-            isCodeOnly: true,
-
-            // question-level metadata
-            feedbackPrompt: block.feedback?.[0] || '',
-            sampleResponse: block.samples?.[0] || '',
-            followupPrompt: block.followups?.[0] || '',
-
-            // activity-level policy
-            guidance: activity?.aicodeguidance || '',
-            activityAiMode: activity?.meta?.aiMode || 'no-positive',
-            questionAiMode: block?.aiMode || '',
-            activityLanguage: activity?.language || activity?.meta?.language || '',
-            instanceId: Number(instanceId),
-            groupNum,
-            answeredByUserId: Number(user?.id),
-            retriesRequired,
-            submissionString: groupSubmissionString,
-            dryRun: !canPersistAIResults,
-
-            // Timer pressure: let AI ease up when time is running low
-            timerRemainingMs:
-              sectionTimer?.visible && !sectionTimer?.paused
-                ? Math.max(0, sectionTimer.remainingMs ?? 0)
-                : null,
-            timerDurationMs:
-              sectionTimer?.visible ? (sectionTimer.durationMs ?? null) : null,
-
-            // ✅ new
-            outputText,
-            supportingFiles: supportingFilesForAi(),
-          };
-
-          const t0 = performance.now();
-
-          const controller = new AbortController();
-          const timeoutMs = 20000;
-          const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
-
-          let aiRes, rawText, data;
-
-          try {
-            aiRes = await fetch(evalUrl, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify(payload),
-              signal: controller.signal,
-              credentials: 'include',
-            });
-
-            rawText = await aiRes.text();
-
-            if (!aiRes.ok) {
-              throw new Error(`evaluate-code ${aiRes.status}: ${(rawText || '').slice(0, 200)}`);
-            }
-
-            try {
-              data = rawText ? JSON.parse(rawText) : null;
-            } catch (e) {
-              console.error('[EVAL1] JSON parse failed', {
-                qid,
-                err: String(e),
-                rawFirst300: (rawText || '').slice(0, 300),
-              });
-              throw e;
-            }
-
-            if (data && typeof data === 'object') {
-              const feedback =
-                (typeof data.feedback === 'string' && data.feedback.trim()) ? data.feedback.trim()
-                  : (typeof data.comment === 'string' && data.comment.trim()) ? data.comment.trim()
-                    : '';
-
-              const followup =
-                (typeof data.followup === 'string' && data.followup.trim()) ? data.followup.trim()
-                  : (typeof data.followupQuestion === 'string' && data.followupQuestion.trim()) ? data.followupQuestion.trim()
-                    : '';
-
-              const accepted = data?.accepted !== false;
-
-              data = {
-                ...data,
-                accepted,
-                feedback,
-                followup,
-              };
-            }
-
-            // A rejected answer can offer the explicit Continue button once
-            // its retry allowance is exhausted. \retries{0} is exhausted on
-            // the first rejected submission, so the button appears at once.
-            if (data?.accepted === false && data?.canContinue === true) {
-              setCanBypassGroups((prev) => ({ ...prev, [submitGroupIndex]: true }));
-            }
-          } finally {
-            clearTimeout(timeoutId);
-          }
-
-          const accepted = data?.accepted !== false;
-
-          let feedback = String(data?.feedback ?? '').trim();
-          let followup = String(data?.followup ?? '').trim();
-
-          // ---- PERSIST CODE AI STATE INTO ANSWERS (FOR HISTORY) ----
-          answers[`${qid}CodeFeedback`] = feedback || '';
-          answers[`${qid}CodeAccepted`] = accepted ? 'true' : 'false';
-          answers[`${qid}CodeCanContinue`] = data?.canContinue ? 'true' : 'false';
-
-          answers[`${qid}CodeRetryCount`] =
-            data?.retryCount != null ? String(data.retryCount) : '';
-
-          answers[`${qid}CodeRetriesRequired`] =
-            data?.retriesRequired != null ? String(data.retriesRequired) : '';
-          answers[`${qid}CodeSubmissionString`] = groupSubmissionString;
-
-          if (!feedback && followup) {
-            feedback = followup;
-            followup = '';
-          }
-
-          const targetKey =
-            codeCells.find((c) => normalizeCode(c.code).length > 0)?.key ||
-            codeCells[0]?.key ||
-            `${qid}code1`;
-
-          // ✅ Only increment attempts when we actually need revision
-          const nextAttempts = !accepted ? (prevAttempts + 1) : prevAttempts;
-          answers[attemptsKey] = String(nextAttempts);
-
-          // Show feedback if present (praise or hint), but do NOT use it as a gate
-          if (feedback) {
-            setCodeFeedbackShown((prev) => ({ ...prev, [targetKey]: feedback }));
-            setFollowupsShown((prev) => {
-              const x = { ...prev };
-              delete x[qid];
-              return x;
-            });
-
-            if (socket && instanceId) {
-              socket.emit('feedback:update', {
-                instanceId,
-                responseKey: targetKey,
-                feedback,
-                followup: null,
-              });
-            }
-          }
-          // AI acceptance is the progression gate. A zero-retry policy means
-          // no bypass is available, not that rejected work is auto-accepted.
-          if (!accepted) {
-            answers[`${qid}S`] = 'inprogress';
-            pendingRevision.push(`${qid} (needs revision)`);
-          } else {
-            answers[`${qid}S`] = 'complete';
-
-            // ✅ clear prior code feedback for this cell so the message disappears
-            setCodeFeedbackShown((prev) => {
-              const next = { ...prev };
-              delete next[targetKey];         // or: next[targetKey] = null;
-              return next;
-            });
-
-
-
-            // optional: clear any old guidance for all cells (only if you want)
-            // codeCells.forEach(({ key }) => {
-            //   setCodeFeedbackShown((prev) => ({ ...prev, [key]: null }));
-            // });
-
-            setFollowupsShown((prev) => {
-              const x = { ...prev };
-              delete x[qid];
-              return x;
-            });
-
-            if (socket && instanceId) {
-              socket.emit('feedback:update', {
-                instanceId,
-                responseKey: targetKey,
-                feedback: feedback || null, // keep praise visible if you want
-                followup: null,
-              });
-            }
-          }
-
-        } catch (err) {
-          console.error('❌ AI code evaluation failed:', err);
-          const msg = 'Couldn’t check your program. Try again.';
-          setFollowupsShown((prev) => ({ ...prev, [qid]: msg }));
-          answers[`${qid}S`] = 'inprogress';
-          pendingRevision.push(`${qid} (evaluation error)`);
-        }
-
-        continue;
+    const questions = [];     // for the saved marks
+    const forCheck = [];      // for the AI
+    const missing = {};
+
+    for (const block of blocks) {
+      if (block?.type !== 'question') continue;
+      const qid = questionKey(block);
+      const work = collectGroupQuestion(block, qid, container, answers);
+      if (work.missing) missing[qid] = work.missing;
+
+      const coached = canRunAI && !isSurveyMultipleChoice(block) && !isLockedFU(qid) &&
+        !isNoAI(block.followups?.[0]) && !isNoAI(block.feedback?.[0]);
+      questions.push({ qid, kind: work.kind, coached });
+      if (coached) {
+        forCheck.push(questionForCheck(block, {
+          ...work, qid, questionText: getQuestionText(block, qid), answer: work.missing ? '' : work.answer,
+        }));
       }
+    }
 
-      // ---------- TEXT/TABLE PATH ----------
-      // NEW: Always collect and save any code blocks for this question,
-      // even when we're defaulting to text/table evaluation.
-      // This preserves features for group activities, and is harmless for text-only questions.
-      const mixedCodeCells = collectQuestionCodeBlocks(
-        block,
-        qid,
-        container,
-        existingAnswers
-      );
-
-      // Save them into the outgoing payload (don’t AI-evaluate here)
-      mixedCodeCells.forEach(({ key, code }) => {
-        answers[key] = code;
-      });
-
-      const el = container.querySelector(`textarea[data-response-key="${qid}"]`);
-
-      const baseAnswer =
-        String(container.querySelector(`[data-response-key="${qid}"]`)?.value ?? '').trim() ||
-        String(existingAnswers?.[qid]?.response ?? '').trim();
-
-
-      // ---- Gather table inputs & save them ----
-      let tableHasInput = false;
-      if (block.tableBlocks?.length > 0) {
-        for (let t = 0; t < block.tableBlocks.length; t++) {
-          const table = block.tableBlocks[t];
-          for (let row = 0; row < table.rows.length; row++) {
-            for (let col = 0; col < table.rows[row].length; col++) {
-              const cell = table.rows[row][col];
-              if (cell.type === 'input') {
-                const key = `${qid}table${t}cell${row}_${col}`;
-                const val =
-                  container.querySelector(`[data-response-key="${key}"]`)
-
-                    ?.value?.trim() || '';
-                if (val !== '') {
-                  answers[key] = val;
-                  tableHasInput = true;
-                }
-              }
-            }
-          }
-        }
-      }
-      // ✅ Compute table markdown snapshot *only if used*
-      const tableMarkdown =
-        (block.hasTableResponse && tableHasInput)
-          ? buildMarkdownTableFromBlock(block, container)
-          : '';
-
-      // Determine what gets evaluated as the "answer"
-      let aiInput = baseAnswer;
-      attemptParts.push({
-        qid,
-        type: 'text',
-        v: aiInput, // includes table markdown snapshot if used
-      });
-      if (block.hasTableResponse && tableHasInput) {
-        aiInput = combineTableAndText(baseAnswer, tableMarkdown);
-      }
-
-      // If nothing at all was entered → required
-      if (!aiInput) {
-        missingRequired.push(`${qid} (base)`);
-        missingRequiredMap[qid] = 'Unanswered: enter a response before submitting.';
-        answers[`${qid}S`] = 'inprogress';
-
-        setTextFeedbackShown((prev) => {
-          const next = { ...prev };
-          delete next[qid];
-          return next;
-        });
-
-        continue;
-      }
-
-
-      // Save the main answer to the DB payload: the written text, or the table
-      // snapshot when there is no text. The grader gets both (aiInput), but the
-      // text box must not be overwritten with the table.
-      answers[qid] = baseAnswer || aiInput;
-
-      // ---- AI evaluation (sticky-accepted / temporary-needsRevision) ----
-      let accepted = true;
-      let feedback = null;
-
-      const looksCodeOnlyNow = isCodeOnlyQuestion(
-        block,
-        qid,
-        container,
-        existingAnswers
-      );
-
-      // ✅ Clear old AI comment ONLY on submit (before re-evaluating)
-      setTextFeedbackShown((prev) => {
-        const next = { ...prev };
-        delete next[qid];
-        return next;
-      });
-
-      answers[`${qid}F1`] = '';
-      delete answers[`${qid}FM`];
-      delete answers[`${qid}AF`];
-
-      // Only clear the visible feedback box before re-eval
-      emitTextAIState(socket, qid, { f1: '' });
-      if (isSurveyMultipleChoice(block)) {
-        // A blank \multiplechoice{} is a survey: store the selected value and
-        // mark it complete without asking the AI to judge or coach the student.
-        answers[`${qid}S`] = 'complete';
-        answers[`${qid}AF`] = 'resolved';
-        answers[`${qid}FM`] = 'accepted';
-        emitTextAIState(socket, qid, {
-          af: answers[`${qid}AF`],
-          f1: '',
-          fm: answers[`${qid}FM`],
-        });
-        continue;
-      }
-      if (!looksCodeOnlyNow && !isTestMode) {
-        const dbgInput = String(aiInput ?? '').trim();
-        /*console.log('[EVALDBG]', {
-          qid,
-          hasText: dbgInput.length > 0,
-          py: block?.pythonBlocks?.length || 0,
-          codeBlocks: block?.codeBlocks?.length || 0,
-          keys: Object.keys(existingAnswers || {})
-            .filter(k => k.toLowerCase().includes(String(qid).toLowerCase()))
-            .slice(0, 20),
-        });*/
-        const ai = await evaluateResponseWithAI(block, aiInput, {
-          submissionString: groupSubmissionString,
-          groupNum,                 // runtime group number you already computed
-          retriesRequired,          // global retries (3)
-          answeredByUserId: user.id,
-        });
-
-        // Acceptance and retry permission are deliberately separate.  A
-        // `revise` result remains yellow and incomplete; `canContinue` only
-        // enables the explicit Continue button after the retry allowance.
-        const progressAllowed = ai.decision === 'accepted';
-
-        answers[`${qid}S`] = progressAllowed ? 'complete' : 'inprogress';
-
-        if (!progressAllowed) {
-          pendingRevision.push(`${qid} (AI)`);
-        }
-
-        // A rejected answer can offer the explicit Continue button once its
-        // retry allowance is exhausted. \retries{0} means that is immediate.
-        if (ai?.accepted === false && ai?.canContinue === true) {
-          setCanBypassGroups((prev) => ({ ...prev, [submitGroupIndex]: true }));
-        }
-        /*console.log('[RETRY GATE]', {
-          qid,
-          accepted: ai.accepted,
-          canContinue: ai.canContinue,
-          progressAllowed,
-        });*/
-
-        // The decision is the sole source of truth for both progression and
-        // feedback colour.  `canContinue` is not acceptance; it only unlocks
-        // the explicit bypass button for a revise result.
-        accepted = progressAllowed;
-        const feedbackAccepted = progressAllowed;
-        feedback = typeof ai.feedback === 'string' ? ai.feedback : '';
-
-        answers[`${qid}AF`] = feedbackAccepted ? 'resolved' : 'active';
-        answers[`${qid}FM`] = feedbackAccepted ? 'accepted' : 'needsRevision';
-
-        if (feedback && feedback.trim()) {
-          const f = feedback.trim();
-          answers[`${qid}F1`] = f;
-          // Store with a 'positive' flag so the UI colours positive feedback green
-          // and negative feedback yellow.
-          setTextFeedbackShown((prev) => ({
-            ...prev,
-            [qid]: { text: f, positive: feedbackAccepted },
-          }));
-        } else {
-          answers[`${qid}F1`] = '';
-          setTextFeedbackShown((prev) => {
-            const next = { ...prev };
-            delete next[qid];
-            return next;
-          });
-        }
-
-        emitTextAIState(socket, qid, {
-          af: answers[`${qid}AF`],
-          f1: answers[`${qid}F1`],
-          fm: answers[`${qid}FM`],
-        });
-      }
-
-
-    } // END for each block
-
-
-
-    // ---- completion logic ----
-    const qBlocks = blocks.filter((b) => b.type === 'question');
-    const isCodeOnlyMap = Object.fromEntries(
-      qBlocks.map((b) => {
-        const qidB = `${b.groupId}${b.id}`;
-        const isCodeOnly = isTestMode
-          ? isCodeOnlyQuestion(b, qidB, container, existingAnswers)  // ✅ tests unchanged
-          : isGroupCodeOnlyQuestion(b);                               // ✅ group simplification
-        return [qidB, isCodeOnly];
-      })
-    );
-
-    const pendingBase = missingRequired.length > 0;
-
-    // ✅ Group number is derived only from instance progress
-    const completedCount = Number(activity?.completed_groups ?? 0);
-    //const groupNum = completedCount + 1; // 1-based for backend
-
-    // ✅ Only acceptance matters: if any question isn't complete, group is inprogress
-    const pendingByStatus = qBlocks.some((b) => {
-      const qid = `${b.groupId}${b.id}`;
-      const status = normalizeStatus(
-        answers[`${qid}S`] ?? existingAnswers[`${qid}S`]?.response
-      );
-      return status !== 'complete';
-    });
-
-
-    const overrideThisGroup = forceOverride;
-
-    const computedState =
-      overrideThisGroup || (!pendingBase && !pendingByStatus)
-        ? 'complete'
-        : 'inprogress';
-
-    const stateKey = `${groupNum}state`;
-    answers[stateKey] = computedState;
-
-    /*console.log('[RUNDBG] gate vars', {
-      pendingBase,
-      unanswered,
-      pendingByStatus,
-      overrideThisGroup,
-      computedState,
-      S: qBlocks.map(b => {
-        const qid = `${b.groupId}${b.id}`;
-        return [qid, answers[`${qid}S`], existingAnswers[`${qid}S`]?.response];
-      }),
-    });*/
-
-    setUnansweredShown(missingRequiredMap);
-
-    if (pendingBase) {
-      const missingList = Object.keys(missingRequiredMap).length
-        ? Object.keys(missingRequiredMap).join(', ')
-        : missingRequired.join(', ');
-
-      setSubmitAlert(
-        `You cannot continue yet. Please answer all required questions before submitting. Missing: ${missingList}`
-      );
+    setUnansweredShown(missing);
+    if (Object.keys(missing).length && (!leaving || coaching.askForBlank(groupNum))) {
+      setSubmitAlert(leaving
+        ? 'Before you go on, write your best thinking so far, even if you are not sure.'
+        : `Please answer every question first. Missing: ${Object.keys(missing).join(', ')}`);
       setIsSubmitting(false);
       return;
     }
 
-    const blocked = computedState === 'inprogress';
-    const canAdvance = computedState === 'complete';
+    setUnansweredShown({});
 
+    let result = { advance: true, forced: leaving && Object.keys(missing).length > 0, open: {}, state: null };
+    if (forCheck.length) {
+      try {
+        const previous = sandboxCoachingRef.current[groupNum];
+        result = await coaching.check({
+          groupNum,
+          trigger,
+          plan: sectionPlan(groups, submitGroupIndex),
+          questions: forCheck,
+          material: groupMaterial(container, group, questions),
+          ...authorSettings(activity),
+          ...(canPersistAIResults ? {} : { previous }),
+        }, { preview: !canPersistAIResults });
+      } catch (err) {
+        setSubmitAlert(err.message);
+        setIsSubmitting(false);
+        return;
+      }
+      if (!result) {
+        // The server could not be reached: nobody is stuck, and nothing says "wrong".
+        const state = {
+          ...coaching.states[groupNum], groupNum, canContinue: true, finished: leaving,
+          reply: { kind: 'unavailable', text: null },
+        };
+        coaching.applyState(state);
+        result = { advance: leaving, forced: leaving, open: {}, state };
+      }
+      if (result.previous) sandboxCoachingRef.current[groupNum] = result.previous;
+    }
+
+    const { advance } = result;
+    const marks = coachingMarks(questions, { advance, open: result.open, reply: result.state?.reply });
+    Object.assign(answers, marks.answers);
     addSavedFileAnswers(answers);
     addGroupCodeAnswers(answers, container);
-
-    const attempt = {
-      submissionString: groupSubmissionString,
-      blocked,
-      canAdvance,
-      unanswered: [...missingRequired, ...pendingRevision],
-      missingRequired,
-      pendingRevision,
-      answers,
-    };
+    clearShownFeedback(questions.map((question) => question.qid));
 
     if (!canPersistSubmissions) {
       setExistingAnswers((prev) => {
         const next = { ...prev };
         Object.entries(answers).forEach(([key, value]) => {
-          next[key] = {
-            ...(next[key] || {}),
-            response: value,
-            type: 'text',
-          };
+          next[key] = { ...(next[key] || {}), response: value, type: 'text' };
         });
         return next;
       });
@@ -2973,109 +2103,55 @@ export default function RunActivityPage({
     }
 
     try {
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 30000);
-      let response;
-      try {
-        response = await fetch(
-          `${API_BASE_URL}/api/activity-instances/${instanceId}/submit-group`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            credentials: 'include',
-            body: JSON.stringify({
-              studentId: user.id,
-              groupNum,
-              retriesRequired,
-              forceOverride: !!forceOverride,
-              attempt,
-            }),
-            signal: controller.signal,
-          }
-        );
-      } finally {
-        clearTimeout(timeoutId);
-      }
-
+      const response = await fetch(`${API_BASE_URL}/api/activity-instances/${instanceId}/submit-group`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({
+          studentId: user.id,
+          groupNum,
+          retriesRequired: 0,
+          forceOverride: advance && result.forced,
+          attempt: {
+            submissionString: groupSubmissionString,
+            blocked: !advance,
+            canAdvance: advance,
+            unanswered: marks.unanswered,
+            answers,
+          },
+        }),
+        signal: AbortSignal.timeout(30000),
+      });
       if (!response.ok) {
-        const errorData = await response.json().catch(() => ({}));
-        alert(`Submission failed: ${errorData.error || 'Unknown error'}`);
-        setIsSubmitting(false);
+        const { error } = await response.json().catch(() => ({}));
+        setSubmitAlert(`Your answers could not be saved: ${error || 'please try again.'}`);
         return;
       }
 
-      // The submitted answers are now saved, so a later reload may restore
-      // their AI feedback again.
+      // The submitted answers are now saved, so a later reload may restore them.
       dirtyTextQidsRef.current.clear();
 
-      const result = await response.json().catch(() => ({}));
-      const priorCompletedGroups = Number(activity?.completed_groups ?? 0);
-      const resultCompletedGroups =
-        result?.completed_groups != null ? Number(result.completed_groups) : null;
-      const advancedByServer =
-        Number.isFinite(resultCompletedGroups) &&
-        resultCompletedGroups > priorCompletedGroups;
+      const saved = await response.json().catch(() => ({}));
+      const before = Number(activity?.completed_groups ?? 0);
+      const after = saved?.completed_groups != null ? Number(saved.completed_groups) : null;
+      const advanced = Number.isFinite(after) && after > before;
 
-      console.log('[GROUP SUBMIT PROGRESS]', {
-        instanceId,
-        submitGroupIndex,
-        groupNum,
-        parsedGroups: Array.isArray(groups) ? groups.length : null,
-        priorCompletedGroups,
-        resultCompletedGroups,
-        advancedByServer,
-        progressStatus: result?.progress_status || null,
-        activeStudentId: result?.activeStudentId ?? null,
-        canAdvance,
-        blocked,
-        unanswered: attempt.unanswered,
-      });
-
-       setActivity((prev) => (
-        prev
-          ? {
-              ...prev,
-              ...(Number.isFinite(resultCompletedGroups)
-                ? { completed_groups: resultCompletedGroups }
-                : {}),
-              ...(result?.progress_status
-                ? { progress_status: result.progress_status }
-                : {}),
-            }
-          : prev
-      ));
-
-      if (Object.prototype.hasOwnProperty.call(result || {}, 'activeStudentId')) {
-        setActiveStudentId(result.activeStudentId != null ? Number(result.activeStudentId) : null);
+      setActivity((prev) => (prev ? {
+        ...prev,
+        ...(Number.isFinite(after) ? { completed_groups: after } : {}),
+        ...(saved?.progress_status ? { progress_status: saved.progress_status } : {}),
+      } : prev));
+      if (Object.prototype.hasOwnProperty.call(saved || {}, 'activeStudentId')) {
+        setActiveStudentId(saved.activeStudentId != null ? Number(saved.activeStudentId) : null);
       }
 
-      if (advancedByServer) {
-        window.setTimeout(() => {
-          loadActivity().catch((err) => {
-            console.error('❌ Background reload after submit failed:', err);
-          });
-        }, 250);
-      } else {
+      if (!advanced) {
         await loadActivity();
-      }
-
-      const blockedByServer = !advancedByServer;
-
-      if (blockedByServer) {
-        //alert(
-        //  `Your attempt was saved, but this group cannot advance yet.\n\n` +
-        //  `Open the instructor history later to review the full attempt transcript.`
-        //);
-        setIsSubmitting(false);
         return;
       }
-
-
-      setCanBypassGroups((prev) => {
-        const next = { ...prev };
-        delete next[submitGroupIndex];
-        return next;
-      });
+      window.setTimeout(() => {
+        loadActivity().catch((err) => console.error('❌ Background reload after submit failed:', err));
+      }, 250);
 
       if (submitGroupIndex + 1 === groups.length) {
         await fetch(`${API_BASE_URL}/api/responses/mark-complete`, {
@@ -3087,18 +2163,10 @@ export default function RunActivityPage({
       }
     } catch (err) {
       console.error('❌ Submission failed:', err);
-      alert('An error occurred during submission.');
+      setSubmitAlert('Your answers could not be saved. Check your connection and try again.');
     } finally {
       setIsSubmitting(false);
     }
-
-    if (computedState === 'complete' && overrideThisGroup && pendingBase) {
-      alert(
-        'You chose to continue without addressing AI feedback. ' +
-        'Your instructor may review this later.'
-      );
-    }
-
   } // END handleSubmit
 
   async function handleRegradeTest() {
@@ -3133,7 +2201,7 @@ export default function RunActivityPage({
       for (const block of blocks) {
         if (block?.type !== 'question') continue;
 
-        const qid = `${block.groupId}${block.id}`;
+        const qid = questionKey(block);
         const questionText = getQuestionText(block, qid);
 
         const responseText = String(existingAnswers?.[qid]?.response ?? '').trim();
@@ -3314,7 +2382,7 @@ export default function RunActivityPage({
     try {
       const nextPreviews = {};
       for (const block of blocksToGrade) {
-        const qid = `${block.groupId}${block.id}`;
+        const qid = questionKey(block);
         try {
           const preview = await fetchQuestionGradePreview(block);
           if (preview) {
@@ -3534,8 +2602,9 @@ export default function RunActivityPage({
       });
       const data = await res.json().catch(() => ({}));
       if (res.ok && data.ok) {
-        try { sessionStorage.setItem(`accessCode:${instanceId}`, '1'); } catch {}
-        setCodeVerified(true);
+        setCodeInput('');
+        setActivity((prev) => ({ ...prev, code_entered: true }));
+        loadActivityRef.current(); // now with the questions
       } else {
         setCodeError(data.error || 'Incorrect code. Try again.');
       }
@@ -3551,7 +2620,14 @@ export default function RunActivityPage({
       <ActivityLoadingOverlay
         show={isSubmitting}
       />
-      {isStudent && activity?.has_access_code && !codeVerified ? (
+      {refused && !activity ? (
+        <Container className="pt-3 mt-2">
+          <Alert variant="info">
+            {refused.opens_at ? `This activity opens on ${formatUtcToLocal(refused.opens_at)}.` : refused.error}
+            {' '}<Alert.Link href="/classes">Back to your classes</Alert.Link>
+          </Alert>
+        </Container>
+      ) : needsCode ? (
         <Container className="pt-3 mt-2">
           <div className="d-flex justify-content-center align-items-center" style={{minHeight:'50vh'}}>
             <div className="card shadow" style={{maxWidth:420,width:'100%'}}>
@@ -3598,6 +2674,7 @@ export default function RunActivityPage({
           onPracticeReset={handlePracticeReset}
           isResettingPractice={isResettingPractice}
           testWindow={testWindow}
+          missed={missedTest}
           testLockState={testLockState}
           isStudent={isStudent}
           submittedAt={activity?.submitted_at}
@@ -3628,6 +2705,19 @@ export default function RunActivityPage({
               </Button>
             </ButtonGroup>
           </div>
+        )}
+        {signedOut && (
+          <Alert variant="danger" className="mt-3 sticky-top">
+            {isDemoGuest ? (
+              <>Your demo session has ended, so nothing here is being saved. Please start the demo again.</>
+            ) : (
+              <>
+                You are no longer signed in{user.name ? ` as ${user.name}` : ''}, so this page is not
+                updating and nothing is being saved. Keep it open,{' '}
+                <Link to="/login" target="_blank">log in again in a new tab</Link>, then come back here.
+              </>
+            )}
+          </Alert>
         )}
         {submitAlert && (
           <Alert
@@ -3667,6 +2757,12 @@ export default function RunActivityPage({
           >
             {focusWarning}
           </Alert>
+        )}
+        {mustAskForQuestions && (
+          <div className="d-flex align-items-center gap-2 mt-3" role="status">
+            <Spinner animation="border" size="sm" />
+            Loading the questions…
+          </div>
         )}
         {effectiveViewMode === 'history' ? (
           <RunActivityHistoryView
@@ -3717,7 +2813,7 @@ export default function RunActivityPage({
             allowFreeNavigation={allowFreeNavigation}
             canEditAnswers={canEditAnswers}
             canSubmitGroup={canSubmitGroup}
-            canSubmitTest={canSubmitTest}
+            canSubmitTest={canSubmitTest && !waitingForQuestions && !testLockState.lockedBefore}
             canSubmitAssignment={canSubmitAssignment}
             canRegradeTests={canRegradeTests}
             canSaveInstructorScores={canSaveInstructorScores}
@@ -3736,8 +2832,8 @@ export default function RunActivityPage({
             handleSaveQuestionScores={handleSaveQuestionScores}
             handleSubmit={handleSubmit}
             isSubmitting={isSubmitting}
-            isPlaygroundMode={isPlaygroundMode}
-            canBypassGroups={canBypassGroups}
+            isDemoMode={isDemoMode}
+            coachingStates={coaching.states}
             handleRegradeTest={handleRegradeTest}
             handleMarkTestReviewed={handleMarkTestReviewed}
             handleTextChange={(responseKey, value, extra) => {
@@ -3786,7 +2882,7 @@ export default function RunActivityPage({
       <RunActivityFloatingTimer
         isTestMode={isTestMode}
         isStudent={isStudent}
-        testWindow={testWindow}
+        testWindow={missedTest ? null : testWindow}
         testLockState={testLockState}
         submittedAt={activity?.submitted_at}
         formatRemainingSeconds={formatRemainingSeconds}
@@ -3798,4 +2894,12 @@ export default function RunActivityPage({
 
     </>
   );
+}
+
+/** An activity, to work on or to watch: which one depends on the user's part in its class. */
+export default function RunActivityPage(props) {
+  const { instanceId } = useParams();
+  const { user, loading } = useRunViewer(instanceId);
+  if (loading) return <Container className="mt-4"><Spinner animation="border" role="status" aria-label="Loading the activity" /></Container>;
+  return <RunActivity {...props} user={user} />;
 }

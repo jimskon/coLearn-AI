@@ -7,7 +7,7 @@ import { useUser } from '../context/UserContext';
 import { studentsOnlySorted } from '../utils/resultsRoster';
 import { toMoodleGradesCsv, downloadCsv, moodleCsvFilename } from '../utils/moodleCsv';
 
-export default function ManageCourseTestsPage() {
+export default function ManageCourseTestsPage({ embedded = false }) {
   const { courseId } = useParams();
   const { user } = useUser();
   const navigate = useNavigate();
@@ -129,7 +129,7 @@ export default function ManageCourseTestsPage() {
   return (
     <Container className="mt-4">
       <div className="d-flex justify-content-between align-items-center">
-        <h3 className="mb-0">Test Results</h3>
+        <h3 className="mb-0">Quiz/Test Results</h3>
         {tests.length > 0 && (
           <Dropdown align="end">
             <Dropdown.Toggle size="sm" variant="outline-primary" id="export-test-csv">
@@ -189,11 +189,13 @@ export default function ManageCourseTestsPage() {
         </Table>
       )}
 
-      <div className="mt-3">
-        <Button variant="secondary" onClick={() => navigate(-1)}>
-          Back
-        </Button>
-      </div>
+      {!embedded && (
+        <div className="mt-3">
+          <Button variant="secondary" onClick={() => navigate(-1)}>
+            Back
+          </Button>
+        </div>
+      )}
     </Container>
   );
 }

@@ -38,7 +38,7 @@ All interactive content must appear inside a `\questiongroup`.
 | `\studentlevel{...}` | Target audience | `\studentlevel{Second Year}` |
 | `\activitycontext{...}` | Introductory paragraph | `\activitycontext{This activity explores...}` |
 | `\aicodeguidance{...}` | Global AI behavior rules | See AI Guidance section below |
-| `\aimode{...}` | AI feedback display and evaluator guidance | `\aimode{positive, brief}` |
+| `\aimode{...}` | Praise on or off, and how light the check is | `\aimode{no-positive}` |
 | `\language{...}` | Required language for AI feedback and inline AI help | `\language{Swedish}` |
 | `\mode{group}` | Normal in-class group activity. This is also the default when no mode is set. | `\mode{group}` |
 | `\mode{test}` | Graded assessment mode. Same behavior as `\test`. | `\mode{test}` |
@@ -47,6 +47,17 @@ All interactive content must appear inside a `\questiongroup`.
 | `\test` | Marks activity as graded assessment | `\test` |
 | `\section{...}` | Structural heading (non-interactive) | `\section{Introduction}` |
 
+### Setting tags in the editor
+
+These tags can also be set in the visual editor, which shows the tag each control
+writes. Tags typed by hand show up in the same controls.
+
+| Where | Settings |
+|-------|----------|
+| **Activity settings**, at the top of the editor | `\mode`, `\language`, `\studentlevel`, `\activitycontext`, `\aicodeguidance`, `\aimode` |
+| Panel of a selected question group | title, section minutes |
+| Panel of a selected question | `\sampleresponses`, `\feedbackprompt`, `\followupprompt`, `\questiontype`, `\cognitivetag`, `\aimode`, `\score`, `\multiplechoice`, `\textresponse`, `\responsemode` |
+
 Notes:
 
 - If no mode is set, the activity runs as `\mode{group}`.
@@ -54,10 +65,10 @@ Notes:
 - `\mode{test}` switches the activity into grading mode. `\test` is still supported as a legacy alias.
 - `\mode{demo}` opens every question group at once, hides submit controls, and saves each student's answers/code separately.
 - `\mode{practice}` is set up like an assignment (one run per student) but works like a test. Students answer the whole thing, then press **Submit Practice Test**. Every question is graded the way a test is: each one shows its score and feedback on what was right, what was missed and why, and a question that lost points also shows the correct answer (the `\multiplechoice` key, or the first `\sampleresponses` answer). Multiple choice is scored without AI. The total score shows at the top. **Clear and Retry** then erases the student's answers and score so they can take it again from the start; earlier attempts are not kept. Practice runs are left out of the gradebook.
-- `\aicodeguidance` controls follow-ups, scope restrictions, checker tolerance, etc.
-- `\aimode` controls AI feedback display and evaluator guidance. Its values are comma-separated so that new options can be added later. The default is `no-positive`; an accepted answer advances without an extra AI message. Use `\aimode{positive}` when you want a short affirmative AI message shown in green before the activity advances.
-- A question may include its own `\aimode{...}`; that setting overrides the activity-level setting for that question only. Use `\aimode{no-positive}` in a question to suppress praise when the activity default is `positive`.
-- `\aimode{lenient}` tells the evaluator to accept relevant, on-track work without demanding minor refinements. It does not override a `revise` decision: work the evaluator identifies as incorrect still receives yellow guidance. After the configured retries, the group may explicitly continue without addressing it.
+- `\aicodeguidance` tells the AI which ideas matter in this activity. In group activities, instructions in it about accepting, rejecting or retries are ignored: the time planned for the section and the group's work decide when it goes on (see **Coaching in group activities**).
+- `\aimode` turns praise for well-reasoned answers off (`no-positive`) or on (`positive`, the default), and can ask for a lighter check (`lenient`). Its values are comma-separated.
+- A question may include its own `\aimode{...}`; it overrides the activity's setting for that question.
+- `\retries` has no effect in group activities any more. It may stay in old activities.
 - `\language{...}` sets the language that AI feedback and inline AI help must use. It is metadata and is hidden from students in the activity workspace. If omitted, English is used.
 - `\section` is structural only.
 
@@ -91,6 +102,7 @@ All answerable items (`\question`, `\textresponse`, code blocks, file blocks) mu
 | Syntax | Description | Example |
 |--------|-------------|---------|
 | `\question{...}` | Begins a question | `\question{Explain Dijkstra’s algorithm.}` |
+| `\question[2a]{...}` | The same, with the question's permanent name. The editor adds it; see below | `\question[2a]{Explain Dijkstra’s algorithm.}` |
 | `\endquestion` | Ends the question (required) | `\endquestion` |
 | `\responsemode{answer}` | Declares a normal answer question; optional because `answer` is the default | `\responsemode{answer}` |
 | `\responsemode{questions}` | Declares a question-writing task where the student should submit questions instead of answers | `\responsemode{questions}` |
@@ -98,13 +110,23 @@ All answerable items (`\question`, `\textresponse`, code blocks, file blocks) mu
 | `\sampleresponses{...}` | Sample instructor solution (hidden) | `\sampleresponses{Chooses a local optimum.}` |
 | `\feedbackprompt{...}` | AI grading guidance | `\feedbackprompt{Encourage elaboration.}` |
 | `\followupprompt{...}` | Optional AI follow-up hint | `\followupprompt{Why might greedy fail?}` |
-| `\aimode{...}` | Overrides the activity's accepted-answer feedback display for this question | `\aimode{positive}` |
+| `\aimode{...}` | Overrides the activity's `\aimode` for this question | `\aimode{no-positive}` |
 | `\multiplechoice{...}` | Begins a single-answer multiple-choice block; the optional value is its answer key | `\multiplechoice{Ottawa}` |
 | `\multiplechoice{multiple}` | Begins an ungraded “select all that apply” survey block | `\multiplechoice{multiple}` |
 | `\choice{value}` | Adds a choice to a multiple-choice block | `\choice{Writing code}` |
 | `\questiontype{...}` | Optional research category for statistics; never changes behavior. One of `code_writing`, `code_reading`, `output_prediction`, `debugging`, `conceptual_explanation`, `application_problem_solving`, `reflection`, `other`. Untagged questions count as `unknown`. | `\questiontype{debugging}` |
+| `\cognitivetag{...}` | Optional research category for the kind of thinking; never changes behavior. One of `conceptual`, `mechanistic`, `applied`, `evaluative`, `other`. | `\cognitivetag{applied}` |
 
 Every `\question` must explicitly end with `\endquestion`.
+
+### Question names
+
+Each question has a permanent name, such as `2a`, written in brackets: `\question[2a]{...}`. Students' answers are stored under it, so a question can be moved, and others added or removed, without its answers ending up on another question.
+
+- **You never have to write one.** New activities are named when they are created. An older activity is named when you open it in the editor, and the names are stored with your next save. A question you add gets a new name when you save.
+- **Never change, remove or reuse a name.** A question with another name is a new question: earlier answers no longer belong to it.
+- **Names say nothing about order.** After a move, `2a` can come after `2c`. Students always see questions numbered by position.
+- Names are unique within an activity, not across activities.
 
 Notes:
 
@@ -141,45 +163,55 @@ Tie-breakers:
 \endquestion
 ```
 
-### AI evaluation feedback mode
+### Coaching in group activities
 
-`\aimode` is a comma-separated list of feedback-display flags. It may appear
-once in the activity preamble and once within a `\question`.
+When a group submits, the AI notes which ideas its answers have, lack or get
+wrong. Fixed rules then choose one reply for the whole question group. Nobody is
+told "accepted" or "rejected", and there is no limit on tries.
+
+| The group's work | During the planned time | Planned time is up | Extra time is up |
+|---|---|---|---|
+| Has the main ideas | Goes on. If it was very fast, one question to talk about first. | Goes on | Goes on |
+| Something missing or wrong | One question or pointer at the most important gap | The same, more direct, and **Continue** appears | Goes on, with a review |
+| Hardly tried | "Talk it over first" | The same, with **Continue** | Goes on, with a review |
+| Small changes sent quickly | "Take a step back", no new hint | The same, with **Continue** | Goes on, with a review |
+| Asks the AI something | An answer that does not give the solution away | The same, with **Continue** | Goes on, with a review |
+
+- **The review** says what was good, then what was missing or wrong and what is
+  right. It is always shown when a group leaves unfinished work, and it stays
+  with the question. The `\sampleresponses` text can be opened below it.
+- **Time.** The minutes in `\section{Title}{10}` are shared equally among the
+  section's question groups; time used by one shortens the later ones. Without
+  minutes, a question group gets five. Extra time is 10% more, at least one
+  minute. The clock stops while the activity is paused, and when nobody has done
+  anything for five minutes. Nobody is moved on while typing.
+- **What helps the AI most:** a `\sampleresponses` answer that holds the main
+  ideas, and a `\feedbackprompt` that names them.
+- `\followupprompt{none}` or `\feedbackprompt{none}` keeps the AI out of a question.
+
+`\aimode` is a comma-separated list. It may appear once in the preamble and once
+in a `\question`; the question's own setting wins.
 
 | Value | Meaning |
 |-------|---------|
-| `no-positive` | Default. If the evaluator accepts the answer, advance without displaying a separate praise message. |
-| `positive` | If the evaluator accepts the answer, show its affirmative feedback in green, then allow the group to continue. |
-| `brief` | When used with `positive`, limit the green accepted-answer message to one short sentence. |
-| `lenient` | Tell the evaluator to accept relevant, on-track work without demanding minor refinement. A `revise` decision remains yellow and follows the normal retry/Continue policy. |
-
-Resolution is question → activity → default. Thus a question-level setting wins
-over the preamble, and an omitted setting means `no-positive`.
+| `positive` | Default. A well-reasoned answer gets one short sentence about what was good. |
+| `no-positive` | A complete answer goes on without a remark. The review of unfinished work is still shown. |
+| `lenient` | Only the single most central idea of each question is needed. |
+| `brief` | Has no effect any more: replies are always short. |
 
 ```text
 \title{Variables}
-\aimode{positive, brief}
+\aimode{no-positive}
+\section{Assignment}{8}
 
+\questiongroup{Storing values}
 \question{What is an assignment statement?}
 \textresponse{3}
-\feedbackprompt{Accept a reasonable description of storing a value in a variable.}
+\sampleresponses{It stores a value in a variable.}
+\feedbackprompt{The main idea is that a value is stored under a name.}
 \endquestion
-
-\question{Give one example.}
-\aimode{no-positive}
-\textresponse{2}
-\feedbackprompt{Accept any valid Python assignment.}
-\endquestion
+\endquestiongroup
 ```
-
-There are only two student-facing decisions: `accepted` and `revise`.
-`\aimode{lenient}` guides the evaluator toward accepting close, relevant work,
-but never changes a returned `revise` into `accepted`. A `revise` result is
-yellow; after the configured retries, `canContinue` enables the explicit
-Continue button without changing the decision or its color. Other `\aimode`
-flags only control presentation. The normal standard still follows course guidance,
-activity `\aicodeguidance`, and the question's `\feedbackprompt`, with question
-guidance taking precedence.
 
 ---
 
@@ -335,6 +367,7 @@ for i in range(5):
 |--------|-------------|---------|
 | `\score{points,type}` | Begins grading rubric | `\score{5,response}` |
 | `\endscore` | Ends scoring block | `\endscore` |
+| `\score{points,type}{rubric}` | The same with the rubric in braces, without `\endscore` | `\score{1,response}{1: names the loop}` |
 
 ### Meaning of `type`
 

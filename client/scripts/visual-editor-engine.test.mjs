@@ -182,9 +182,9 @@ test('parseRawPreamble extracts studentLevel, activityContext, aiCodeGuidance', 
   assert.equal(r.aiCodeGuidance, 'No code');
 });
 
-test('parseRawPreamble extracts aiMode, defaults to no-positive', () => {
+test('parseRawPreamble extracts aiMode, defaults to positive', () => {
   assert.equal(parseRawPreamble(['\\aimode{passive}']).aiMode, 'passive');
-  assert.equal(parseRawPreamble(['\\title{T}']).aiMode, 'no-positive');
+  assert.equal(parseRawPreamble(['\\title{T}']).aiMode, 'positive');
 });
 
 test('parseRawPreamble extracts retries and language', () => {
@@ -311,4 +311,10 @@ test('round-trip: aiMode override', () => {
   const v = { prompt: 'Q', responseType: 'none', aiMode: 'passive' };
   const p = parseRawQuestion(generateQuestion(v).split('\n'));
   assert.equal(p.aiMode, 'passive');
+});
+
+test('parseRawQuestion reads a rubric in braces', () => {
+  const r = parseRawQuestion(['\\question{Q}', '\\score{10,response}{Full marks.}', '\\textresponse{3}', '\\endquestion']);
+  assert.deepEqual(r.scoreBlock, { points: 10, type: 'response', rubric: 'Full marks.' });
+  assert.equal(r.responseType, 'text');
 });

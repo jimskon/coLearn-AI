@@ -324,12 +324,12 @@ function breakdowns(runs, questions, { courseLabels = new Map(), activityTitles 
     return { key: bucket, label: bucket === '1' ? '1 student' : `${bucket} students`, runs: subset.length, metrics: coreMetrics(subset, allQuestions(subset)) };
   });
 
-  const types = [...new Set(questions.map((q) => q.questionType))].sort();
-  const questionType = types.map((type) => {
-    const subset = questions.filter((q) => q.questionType === type);
+  // Question-level breakdown by one research field: questionType or cognitiveTag.
+  const byQuestionField = (field) => [...new Set(questions.map((q) => q[field] || 'unknown'))].sort().map((value) => {
+    const subset = questions.filter((q) => (q[field] || 'unknown') === value);
     return {
-      key: type,
-      label: type,
+      key: value,
+      label: value,
       questions: answeredQuestions(subset).length,
       metrics: [
         ...gatingMetrics(subset).filter((m) => ['evaluated_questions', 'first_attempt_rejection_rate', 'attempts_before_acceptance', 'continue_button_rate'].includes(m.key)),
@@ -338,6 +338,8 @@ function breakdowns(runs, questions, { courseLabels = new Map(), activityTitles 
       ],
     };
   });
+  const questionType = byQuestionField('questionType');
+  const cognitiveTag = byQuestionField('cognitiveTag');
 
   const byKey = (keyOf, labelOf) => {
     const groups = new Map();
@@ -369,6 +371,7 @@ function breakdowns(runs, questions, { courseLabels = new Map(), activityTitles 
   return {
     groupSize,
     questionType,
+    cognitiveTag,
     overTime: {
       week: byKey((r) => (r.startAt != null ? isoWeekStart(r.startAt) : 'unknown'), (key) => `Week of ${key}`),
       activity: byKey(

@@ -2,7 +2,10 @@ import React, { useCallback, useEffect, useMemo, useRef } from 'react';
 import { Alert, Badge, Button, Spinner } from 'react-bootstrap';
 import QuestionScorePanel from '../../components/QuestionScorePanel';
 import InfoBubble from '../../components/activity/InfoBubble';
-import { collectInfosForTarget } from '../../utils/parseSheet';
+import CoachingReply from '../../components/activity/CoachingReply';
+import { collectInfosForTarget, questionKey } from '../../utils/parseSheet';
+import { groupQuestions } from '../../utils/coaching';
+import htmlText from '../../../../shared/stripHtml.cjs';
 import useRuntimeFeatures from '../../hooks/useRuntimeFeatures';
 import { shouldShowQuestionGradePreview } from './gradeQuestionPreviewUi';
 import { ActivityAiPanel, SplitDivider, collectAiEntries, useSplitPane } from './ActivityAiPanel';
@@ -28,6 +31,13 @@ function renderInfoStack(infos, keyPrefix, anchorRef, options = {}) {
 
 function collectGroupInfos(group, target) {
   return collectInfosForTarget([group?.intro, group?.prelude, group?.content], target);
+}
+
+// The author's sample answers, for a question group the group has left.
+function sampleAnswers(group) {
+  return groupQuestions(group)
+    .map((block) => ({ qid: questionKey(block), text: htmlText.stripHtml(block.samples?.[0] || '').trim() }))
+    .filter(({ text }) => text);
 }
 
 export default function RunActivityWorkspace({
@@ -84,8 +94,8 @@ export default function RunActivityWorkspace({
   handleSaveQuestionScores,
   handleSubmit,
   isSubmitting,
-  isPlaygroundMode,
-  canBypassGroups,
+  isDemoMode,
+  coachingStates = {},
   handleRegradeTest,
   handleMarkTestReviewed,
   overallTestTotals,
@@ -154,9 +164,10 @@ export default function RunActivityWorkspace({
     if (isSandbox || isAssessmentMode) return;
 
     window.setTimeout(() => {
-      document
-        .querySelector('[data-active-group="true"]')
-        ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      // What the group is told on leaving comes just above the next questions.
+      const next = document.querySelector('[data-active-group="true"]');
+      const reply = document.querySelector(`[data-left-group="${completedGroupCount}"] [data-coaching-reply]`);
+      (reply || next)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }, 50);
   }, [completedGroupCount, isSandbox, isAssessmentMode]);
   // Instructors see every group, so "current" for them is the student's
@@ -252,6 +263,10 @@ export default function RunActivityWorkspace({
             ? testEditable
             : (canEditAnswers && isActive && isCurrent && !isComplete);
 
+          // One reply for the whole question group (server/coaching/).
+          const coaching = isAssessmentMode ? null : coachingStates[index + 1];
+          const showReply = !!coaching?.reply && (isSandbox || isComplete || (isCurrent && !coaching.finished));
+
           const showGroup =
             isSandbox
               ? true
@@ -268,6 +283,7 @@ export default function RunActivityWorkspace({
               key={`group-${index}`}
               className="mb-4"
               data-active-group={isCurrent ? 'true' : undefined}
+              data-left-group={isComplete ? String(index + 1) : undefined}
               data-current-group={editable ? 'true' : undefined}
               data-sandbox-group={isSandbox ? String(index) : undefined}
             >
@@ -298,11 +314,6 @@ export default function RunActivityWorkspace({
 
               <p ref={questionGroupAnchorRef}>
                 <strong>{index + 1}.</strong> {group.intro.content}
-                {Number.isFinite(Number(group?.intro?.retriesRequired)) ? (
-                  <Badge bg="light" text="dark" className="border ms-2 align-middle">
-                    Retries: {Math.max(0, Number(group.intro.retriesRequired))}
-                  </Badge>
-                ) : null}
               </p>
               {renderInfoStack(
                 collectGroupInfos(group, 'questiongroup'),
@@ -371,7 +382,7 @@ export default function RunActivityWorkspace({
                   );
                 }
 
-                const qid = `${block.groupId}${block.id}`;
+                const qid = questionKey(block);
                 globalQuestionCounter += 1;
                 const scores = getQuestionScores(qid, block);
 
@@ -488,6 +499,13 @@ export default function RunActivityWorkspace({
                 );
               })}
 
+              {showReply && (
+                <CoachingReply
+                  reply={coaching.reply}
+                  samples={coaching.reply.kind === 'review' ? sampleAnswers(group) : []}
+                />
+              )}
+
               {isSandbox && canSubmitGroup && (
                 <div className="mt-2" ref={submitAnchorRef}>
                   {renderInfoStack(
@@ -496,52 +514,53 @@ export default function RunActivityWorkspace({
                     submitAnchorRef,
                     { target: 'submitbutton', infoBubbleSession }
                   )}
-                  <Button onClick={() => handleSubmit(false, index)} disabled={isSubmitting}>
+                  <Button onClick={() => handleSubmit('check', index)} disabled={isSubmitting}>
                     {isSubmitting ? 'Checking…' : 'Submit Group'}
                   </Button>
+                  {!isAssessmentMode && (
+                    <Button
+                      variant="outline-secondary"
+                      className="ms-2"
+                      onClick={() => handleSubmit('continue', index)}
+                      disabled={isSubmitting}
+                    >
+                      Continue
+                    </Button>
+                  )}
+                  {coaching?.finished && (
+                    <span className="text-muted small ms-2">In class, the group would now go on.</span>
+                  )}
                 </div>
               )}
 
-              {isSandbox && (() => {
-                const questionBlocks = group.content.filter((b) => b?.type === 'question');
-                if (!questionBlocks.length) return null;
-                const statuses = questionBlocks.map((b) => {
-                  const qid = `${b.groupId}${b.id}`;
-                  return String(existingAnswers?.[`${qid}S`]?.response || '').toLowerCase();
-                });
-                const allAccepted = statuses.length > 0 && statuses.every((s) => s === 'complete');
-                const anyEvaluated = statuses.some(Boolean);
-                if (!anyEvaluated) return null;
-                return (
-                  <Alert variant={allAccepted ? 'success' : 'warning'} className="mt-2">
-                    {allAccepted ? 'Accepted' : 'Needs revision'}
-                  </Alert>
-                );
-              })()}
-
               {editable && canSubmitGroup && !isAssessmentMode && !isSandbox && (
-                <div className="mt-2">
-                  <Button onClick={() => handleSubmit(false)} disabled={isSubmitting}>
+                <div className="mt-3">
+                  {['up', 'over'].includes(coaching?.stage) && !coaching.finished && (
+                    <div className="text-muted small mb-2">
+                      The planned time for this question is up. You can continue, or keep improving your answer.
+                    </div>
+                  )}
+                  <Button
+                    variant={coaching?.reply?.kind === 'follow_up' ? 'outline-primary' : 'primary'}
+                    onClick={() => handleSubmit('check')}
+                    disabled={isSubmitting}
+                  >
                     {isSubmitting ? (
                       <>
                         <Spinner animation="border" size="sm" className="me-2" />
-                        Loading...
+                        {isDemoMode ? 'Loading...' : 'Reading your work…'}
                       </>
-                    ) : isPlaygroundMode ? (
-                      'Next'
-                    ) : (
-                      'Submit and Continue'
-                    )}
+                    ) : isDemoMode ? 'Next' : 'Submit'}
                   </Button>
 
-                  {!isPlaygroundMode && canBypassGroups[index] === true && (
+                  {!isDemoMode && coaching?.canContinue && (
                     <Button
-                      variant="outline-secondary"
-                      size="sm"
+                      variant={coaching.reply?.kind === 'follow_up' ? 'primary' : 'outline-secondary'}
                       className="ms-2"
-                      onClick={() => handleSubmit(true)}
+                      onClick={() => handleSubmit('continue')}
+                      disabled={isSubmitting}
                     >
-                      Continue without addressing AI feedback
+                      Continue
                     </Button>
                   )}
                 </div>
@@ -556,7 +575,7 @@ export default function RunActivityWorkspace({
               <div>
                 <strong>Time is up.</strong> Your test is now locked. Press Submit to record your answers.
               </div>
-              <Button onClick={() => handleSubmit(false)} disabled={isSubmitting}>
+              <Button onClick={() => handleSubmit()} disabled={isSubmitting}>
                 {isSubmitting ? 'Submitting…' : 'Submit Test'}
               </Button>
             </div>
@@ -565,7 +584,7 @@ export default function RunActivityWorkspace({
 
         {canSubmitTest && isTestMode && !isSandbox && isTestRunner && !timeExpired && !isSubmitted && (
           <div className="mt-3">
-            <Button onClick={() => handleSubmit(false)} disabled={isSubmitting}>
+            <Button onClick={() => handleSubmit()} disabled={isSubmitting}>
               {isSubmitting ? (
                 <>
                   <Spinner animation="border" size="sm" className="me-2" />
@@ -580,7 +599,7 @@ export default function RunActivityWorkspace({
 
         {canSubmitAssignment && isPracticeMode && !isSandbox && isStudent && !isSubmitted && (
           <div className="mt-3">
-            <Button onClick={() => handleSubmit(false)} disabled={isSubmitting}>
+            <Button onClick={() => handleSubmit()} disabled={isSubmitting}>
               {isSubmitting ? <><Spinner animation="border" size="sm" className="me-2" />Grading…</> : 'Submit Practice Test'}
             </Button>
             <span className="text-muted small ms-2">
@@ -611,7 +630,7 @@ export default function RunActivityWorkspace({
 
         {canSubmitAssignment && isAssignmentMode && !isPracticeMode && !isSandbox && isStudent && !isSubmitted && (
           <div className="mt-3">
-            <Button onClick={() => handleSubmit(false)} disabled={isSubmitting}>
+            <Button onClick={() => handleSubmit()} disabled={isSubmitting}>
               {isSubmitting ? <><Spinner animation="border" size="sm" className="me-2" />Submitting…</> : 'Submit Lab'}
             </Button>
             <span className="text-muted small ms-2">This records your final draft for preliminary grading and instructor review.</span>
@@ -647,6 +666,13 @@ export default function RunActivityWorkspace({
         {groups.length > 0 && Number(activity?.completed_groups ?? 0) >= groups.length && (
           <Alert variant="success" className="mt-3">
             Activity is complete! Review your responses above.
+          </Alert>
+        )}
+
+        {isAssessmentMode && !isPracticeMode && !isSandbox && isSubmitted && overallTestTotals.max === 0 && isInstructor && (
+          <Alert variant="warning" className="mt-3">
+            There is no score: this {isAssignmentMode ? 'lab' : 'test'} was graded out of 0 points. Points come from
+            the <code>\score</code> blocks of its questions.
           </Alert>
         )}
 

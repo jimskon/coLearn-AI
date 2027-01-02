@@ -1,30 +1,10 @@
+const { canonicalMode } = require('../../shared/activityGrammar.cjs');
 const { fetchGoogleDocLinesByUrl, loadActivitySourceLines } = require('./activityContent');
 
 function normalizeActivityType(rawMode) {
-  const mode = String(rawMode || '').trim().toLowerCase();
-
-  if (mode === 'test') return 'test';
-  if (mode === 'demo') return 'demo';
-  if (mode === 'playground') return 'playground';
-  if (mode === 'assignment') return 'assignment';
+  const mode = canonicalMode(rawMode);
   // Practice runs per student like an assignment; only the runner tells them apart.
-  if (mode === 'practice') return 'assignment';
-  if (mode === 'group' || mode === 'normal') return 'group';
-
-  return null;
-}
-
-function normalizeAuthoredMode(rawMode) {
-  const mode = String(rawMode || '').trim().toLowerCase();
-
-  if (mode === 'test') return 'test';
-  if (mode === 'demo') return 'demo';
-  if (mode === 'playground') return 'playground';
-  if (mode === 'assignment') return 'assignment';
-  if (mode === 'practice') return 'practice';
-  if (mode === 'group' || mode === 'normal') return 'group';
-
-  return null;
+  return mode === 'practice' ? 'assignment' : mode;
 }
 
 function inferActivityTypeFromLines(lines, { fallbackIsTest = false } = {}) {
@@ -64,7 +44,7 @@ function inferAuthoredModeFromLines(lines, { fallbackIsTest = false } = {}) {
 
     const modeMatch = trimmed.match(/^\\mode\{([\s\S]*?)\}$/i);
     if (modeMatch) {
-      const normalized = normalizeAuthoredMode(modeMatch[1]);
+      const normalized = canonicalMode(modeMatch[1]);
       if (normalized) return normalized;
     }
   }
@@ -99,11 +79,63 @@ async function inferAuthoredModeFromActivity(activity) {
   }
 }
 
+// Class pages list many activities, often for a whole class at the same moment,
+// and Google allows only so many document reads a minute. For lists, each Google
+// Doc is therefore read once and its type remembered for a few minutes; if Google
+// refuses, the last known type stands. Decisions about one activity, such as
+// starting a test, still read the document itself.
+const LIST_TYPE_MS = 5 * 60 * 1000;
+const LIST_RETRY_MS = 60 * 1000;
+const listTypes = new Map(); // document URL -> { types, until, loading }
+
+async function inferTypesForList(activity, { load = loadActivitySourceLines, now = Date.now } = {}) {
+  const fallbackIsTest = Number(activity?.is_test) === 1;
+  const typesOf = (lines) => ({
+    activityType: inferActivityTypeFromLines(lines, { fallbackIsTest }),
+    authoredMode: inferAuthoredModeFromLines(lines, { fallbackIsTest }),
+  });
+  const isLocal = String(activity?.source_type || 'remote').toLowerCase() === 'local' && activity?.content_text;
+  if (isLocal || !activity?.sheet_url) return typesOf(await load(activity));
+
+  const key = activity.sheet_url;
+  const known = listTypes.get(key) || {};
+  if (known.until > now()) return known.types;
+  if (!known.loading) {
+    known.loading = (async () => {
+      try {
+        known.types = typesOf(await load(activity));
+        known.until = now() + LIST_TYPE_MS;
+      } catch (err) {
+        console.warn('[activityType] Listing with the last known type:', err.message);
+        known.types = known.types || typesOf([]);
+        known.until = now() + LIST_RETRY_MS;
+      } finally {
+        known.loading = null;
+      }
+      return known.types;
+    })();
+    listTypes.set(key, known);
+  }
+  return known.loading;
+}
+
+/**
+ * Whether a class's students see an activity: once it is set up for the class.
+ * Demos need no setting up, and in a demo class students form the groups
+ * themselves, which leaves only its tests to be set up.
+ */
+function openToStudents({ activityType, setUp, hidden, demoClass }) {
+  if (hidden) return false;
+  return setUp || activityType === 'demo' || (demoClass && activityType !== 'test');
+}
+
 module.exports = {
+  openToStudents,
   normalizeActivityType,
   inferActivityTypeFromLines,
   inferAuthoredModeFromLines,
   fetchActivityLinesFromDocUrl,
   inferActivityTypeFromActivity,
   inferAuthoredModeFromActivity,
+  inferTypesForList,
 };

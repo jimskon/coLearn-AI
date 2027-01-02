@@ -118,7 +118,8 @@ function createTestServer(user = null) {
   });
 }
 
-async function requestJson(path, { method = 'GET', body, user = null } = {}) {
+// Acts as root unless a test passes its own user.
+async function requestJson(path, { method = 'GET', body, user = { id: null, role: 'root' } } = {}) {
   const server = await createTestServer(user);
   try {
     const response = await fetch(`${server.baseUrl}${path}`, {
@@ -307,6 +308,28 @@ test('class activity routes create, list, update, and delete an activity', async
   assert.deepEqual(listAfterDelete.body, []);
 });
 
+test('a new activity has its questions named, in the text that is stored', async () => {
+  await ensureSchema();
+  const classId = await createClassRecord();
+  const createdBy = await createUser('creator');
+  const create = await requestJson(`/api/classes/${classId}/activities`, {
+    method: 'POST',
+    body: {
+      name: uniqueName('named-activity').toLowerCase(),
+      title: 'Named',
+      source_type: 'local',
+      content_text: '\\title{Named}\n\\questiongroup{G}\n\\question{One}\n\\endquestion\n\\question{Two}\n\\endquestion\n\\endquestiongroup',
+      order_index: 0,
+      createdBy,
+    },
+  });
+  assert.equal(create.status, 201);
+  remember('activities', create.body.id);
+  assert.match(create.body.content_text, /\\question\[1a\]\{One\}[\s\S]*\\question\[1b\]\{Two\}/);
+  const [[row]] = await db.query('SELECT content_text FROM pogil_activities WHERE id = ?', [create.body.id]);
+  assert.equal(row.content_text, create.body.content_text);
+});
+
 test('Google export mapping attaches only matching local markup to new Google Docs', async () => {
   await ensureSchema();
   const classId = await createClassRecord();
@@ -326,6 +349,7 @@ test('Google export mapping attaches only matching local markup to new Google Do
     },
   });
   assert.equal(create.status, 201);
+  const stored = create.body.content_text; // what an export holds: the questions are named
   remember('activities', create.body.id);
 
   await db.query(
@@ -347,7 +371,7 @@ test('Google export mapping attaches only matching local markup to new Google Do
       class_id: classId,
       activities: [{
         activity_id: create.body.id,
-        content_hash: sourceHash(contentText),
+        content_hash: sourceHash(stored),
         google_doc_url: googleDocUrl,
       }],
     },
@@ -365,7 +389,7 @@ test('Google export mapping attaches only matching local markup to new Google Do
   );
   assert.equal(updated.source_type, 'local');
   assert.equal(updated.sheet_url, googleDocUrl);
-  assert.equal(updated.local_source_hash, sourceHash(contentText));
+  assert.equal(updated.local_source_hash, sourceHash(stored));
   assert.equal(updated.remote_source_hash, null);
   assert.equal(updated.remote_updated_at, null);
   assert.equal(updated.last_synced_hash, null);
@@ -565,7 +589,6 @@ test('creator draft route creates a local draft from the template and class meta
           { title: 'Application', minutes: 15 },
           { title: 'Reflection', minutes: 10 },
         ],
-        retries_required: 3,
         createdBy: creatorId,
       },
     });
@@ -583,7 +606,6 @@ test('creator draft route creates a local draft from the template and class meta
       { title: 'Application', minutes: 15 },
       { title: 'Reflection', minutes: 10 },
     ]);
-    assert.equal(create.body.retries_required, 3);
     assert.equal(create.body.generation_status, 'generated');
     assert.equal(create.body.generation_error, null);
     assert.match(create.body.content_text, /\\title\{Sorting Warmup\}/);
@@ -654,7 +676,6 @@ test('creator draft route creates a test draft without section requirements', as
         major_sections: [],
         use_timed_sections: false,
         timed_sections: [],
-        retries_required: 0,
         createdBy: creatorId,
       },
     });
@@ -665,7 +686,6 @@ test('creator draft route creates a test draft without section requirements', as
     assert.deepEqual(create.body.major_sections, []);
     assert.equal(create.body.use_timed_sections, false);
     assert.deepEqual(create.body.timed_sections, []);
-    assert.equal(create.body.retries_required, 0);
     assert.deepEqual(capturedInput?.majorSections, []);
     assert.deepEqual(capturedInput?.timedSections, []);
     assert.match(create.body.content_text, /\\mode\{test\}/);
@@ -723,7 +743,6 @@ test('creator draft route creates an assignment draft without section requiremen
         major_sections: [],
         use_timed_sections: false,
         timed_sections: [],
-        retries_required: 2,
         language: 'Swedish',
         createdBy: creatorId,
       },
@@ -735,7 +754,6 @@ test('creator draft route creates an assignment draft without section requiremen
     assert.deepEqual(create.body.major_sections, []);
     assert.equal(create.body.use_timed_sections, false);
     assert.deepEqual(create.body.timed_sections, []);
-    assert.equal(create.body.retries_required, 2);
     assert.equal(create.body.language, 'Swedish');
     assert.deepEqual(capturedInput?.majorSections, []);
     assert.deepEqual(capturedInput?.timedSections, []);
@@ -779,8 +797,10 @@ test('enrollment routes enroll a student by course code and list enrollments', a
   );
   const courseId = remember('courses', courseResult.insertId);
 
+  const student = { id: studentId, role: 'student' };
   const enroll = await requestJson('/api/classes/enroll-by-code', {
     method: 'POST',
+    user: student,
     body: {
       userId: studentId,
       code,
@@ -794,6 +814,7 @@ test('enrollment routes enroll a student by course code and list enrollments', a
 
   const duplicate = await requestJson('/api/classes/enroll-by-code', {
     method: 'POST',
+    user: student,
     body: {
       userId: studentId,
       code,
@@ -802,7 +823,7 @@ test('enrollment routes enroll a student by course code and list enrollments', a
   assert.equal(duplicate.status, 400);
   assert.deepEqual(duplicate.body, { error: 'Already joined this instance' });
 
-  const enrollments = await requestJson(`/api/classes/user/${studentId}/enrollments`);
+  const enrollments = await requestJson(`/api/classes/user/${studentId}/enrollments`, { user: student });
   assert.equal(enrollments.status, 200);
   assert.ok(enrollments.body.some(course => course.id === courseId && course.code === code));
 });
@@ -813,6 +834,7 @@ test('enroll by code returns 404 for an unknown course code', async () => {
 
   const response = await requestJson('/api/classes/enroll-by-code', {
     method: 'POST',
+    user: { id: studentId, role: 'student' },
     body: {
       userId: studentId,
       code: uniqueName('missing').toUpperCase(),

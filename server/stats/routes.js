@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const db = require('../db');
 const { summarize } = require('./compute');
+const { leftOut } = require('../research/participants');
 
 const MAX_COURSES = 200;
 
@@ -71,10 +72,15 @@ router.post('/generate', async (req, res) => {
       [courseIds]
     );
     const [enrollments] = await db.query(
-      'SELECT course_id AS courseId, student_id AS studentId FROM course_enrollments WHERE course_id IN (?)',
+      `SELECT ce.course_id AS courseId, ce.student_id AS studentId
+         FROM course_enrollments ce
+         LEFT JOIN research_students rs ON rs.course_id = ce.course_id AND rs.user_id = ce.student_id AND rs.included = 0
+        WHERE ce.course_id IN (?) AND rs.user_id IS NULL`,
       [courseIds]
     );
-    const [instances] = await db.query(
+    // Students left out of a class's research are left out here too, with their runs.
+    const { runs: leaveOut } = await leftOut(db, courseIds);
+    const [allInstances] = await db.query(
       `SELECT ai.id, ai.course_id AS courseId, ai.activity_id AS activityId
          FROM activity_instances ai
          JOIN pogil_activities a ON a.id = ai.activity_id
@@ -83,6 +89,7 @@ router.post('/generate', async (req, res) => {
           AND COALESCE(a.is_test, 0) = 0`,
       [courseIds]
     );
+    const instances = allInstances.filter((i) => !leaveOut.has(i.id));
 
     let members = [];
     let answerRows = [];

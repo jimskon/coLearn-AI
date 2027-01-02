@@ -128,7 +128,7 @@ const { closesBlock, canonicalCloserFor } = grammar;
         if (close('questiongroup', line, 'endquestiongroup')) group = null;
         continue;
       }
-      if (value.startsWith('\\question{')) {
+      if (/^\\question(?:\[[^\]\n{}]*\])?\{/.test(value)) {
         if (!group) report(line, '\\question must be inside a \\questiongroup.', 'invalid-nesting');
         if (question) report(line, `A \\question is already open from line ${question.line}. Close it before starting another question.`, 'invalid-nesting');
         question = { line, seen: new Map(), scoreTypes: new Map() };
@@ -161,11 +161,12 @@ const { closesBlock, canonicalCloserFor } = grammar;
         if (close('ai', line, 'endai')) ai = null;
         continue;
       }
-      const score = /^\\score\{\s*\d+\s*,\s*([^}\s]+)\s*\}$/i.exec(value);
+      // With its rubric in braces, \score{1,response}{...}, there is no \endscore.
+      const score = /^\\score\{\s*\d+\s*,\s*([^}\s]+)\s*\}\s*(\{|$)/i.exec(value);
       if (score) {
         if (!question) report(line, '\\score must be inside a \\question.', 'invalid-nesting');
         else markOnce(question.scoreTypes, `score{${score[1].toLowerCase()}}`, line, 'question');
-        open('score', line);
+        if (!score[2]) open('score', line);
         continue;
       }
       const file = /^\\file\{/.test(value);

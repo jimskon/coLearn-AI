@@ -6,6 +6,7 @@ import RegisterPage from '../pages/RegisterPage';
 import DashboardPage from '../pages/DashboardPage';
 import NavBar from '../components/NavBar';
 import AppFooter from '../components/AppFooter';
+import NewVersion from '../components/NewVersion';
 import { UserProvider, useUser } from '../context/UserContext';
 import ManageActivitiesPage from '../pages/ManageActivitiesPage';
 import ManageClassesPage from '../pages/ManageClassesPage';
@@ -46,6 +47,9 @@ import InfoPage from '../pages/InfoPage';
 import ViewTestsPage from '../pages/ViewTestsPage';
 import TestSetupPage from '../pages/TestSetupPage';
 import ActivityLaunchPage from '../pages/ActivityLaunchPage';
+import ClassPickerPage from '../pages/classes/ClassPickerPage';
+import ClassPage from '../pages/classes/ClassPage';
+import StudentViewBar from '../components/StudentViewBar';
 
 function DemoShortcutRedirect({ to }) {
   const { demoPath = '' } = useParams();
@@ -68,6 +72,7 @@ function AppRoutes() {
   const { user } = useUser();
   const location = useLocation();
   const isRunActivityPage = location.pathname.startsWith("/run/");
+  const isClassPage = /^\/classes(\/|$)/.test(location.pathname); // these have their own header
 
   const [roleLabel, setRoleLabel] = React.useState("");
   const [statusText, setStatusText] = React.useState("");
@@ -76,14 +81,16 @@ function AppRoutes() {
 
   return (
     <>
-      <NavBar
+      {!isClassPage && <NavBar
         bgColor="dark"
         fixed={true}
         roleLabel={isRunActivityPage ? roleLabel : ""}
         statusText={isRunActivityPage ? statusText : ""}
         groupMembers={isRunActivityPage ? groupMembers : []}
         activeStudentId={isRunActivityPage ? activeStudentId : null}
-      />
+      />}
+      <NewVersion />
+      <StudentViewBar />
 
       <Routes>
         <Route path="/" element={<LoginPage />} />
@@ -96,6 +103,8 @@ function AppRoutes() {
         <Route path="/demo/:demoCode/admin/info-requests" element={<DemoInfoRequestsAdminPage />} />
         <Route path="/demo/:demoCode/:demoPath" element={<DemoPathPage />} />
         <Route path="/register" element={<RegisterPage />} />
+        <Route path="/classes" element={<ClassPickerPage />} />
+        <Route path="/classes/:courseId/:tab?/:part?" element={<ClassPage />} />
         <Route path="/dashboard" element={<DashboardPage user={user} />} />
         <Route path="/manage-classes" element={<ManageClassesPage />} />
         <Route path="/manage-courses" element={<ManageCoursesPage />} />

@@ -50,6 +50,7 @@ venv/
 pogil_db_*.sql
 *_backup.sql
 *_pre_repair_*.sql
+!/migrations/*.sql
 
 # Local artifacts
 client/hash

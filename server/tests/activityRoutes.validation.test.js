@@ -9,6 +9,10 @@ const activityRoutes = require('../activities/routes');
 function createTestServer() {
   const app = express();
   app.use(express.json());
+  app.use((req, _res, next) => {
+    req.user = { id: 1, role: 'instructor', email: 'instructor@example.com' };
+    next();
+  });
   app.use('/api/activities', activityRoutes);
 
   const server = http.createServer(app);

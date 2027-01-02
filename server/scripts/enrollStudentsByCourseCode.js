@@ -7,14 +7,13 @@
 //
 // Run with: node server/scripts/enrollStudentsByCourseCode.js
 
-const axios = require('axios');
 const bcrypt = require('bcrypt');
 const readline = require('readline');
 const db = require('../db');
+const { findCourse, enrollUser } = require('./enrollment');
 
 const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
 
-const BASE_URL = process.env.BASE_URL || 'http://localhost:4000/api';
 const PASSWORD = process.env.DEMO_PASSWORD || 'KenyonAI';   // Shared demo password
 
 let PASSWORD_HASH = null;
@@ -82,32 +81,6 @@ async function registerOrReuseUser(email, name, desiredRole) {
   return { id: result.insertId, name, email, role: desiredRole };
 }
 
-// ---------------- enrollment helper ----------------
-
-// Use the enroll endpoint as the source of truth about whether the course code exists.
-// This avoids the "GET /courses is filtered/auth-protected" problem.
-async function enrollStudent(courseCode, studentId) {
-  console.log(`  → Enrolling student ${studentId} into ${courseCode} (idempotent)`);
-  try {
-    await axios.post(`${BASE_URL}/courses/enroll-by-code`, { code: courseCode, userId: studentId });
-  } catch (err) {
-    const status = err.response?.status;
-    const body = err.response?.data;
-    const msg = JSON.stringify(body || {});
-
-    // already enrolled
-    if (status === 409) return;
-    if (status === 400 && /already/i.test(msg)) return;
-
-    // course code not found / invalid (make it explicit)
-    if (status === 404 || (status === 400 && /course/i.test(msg) && /not/i.test(msg))) {
-      throw new Error(`Course code "${courseCode}" was rejected by enroll-by-code. Server said: ${msg}`);
-    }
-
-    throw err;
-  }
-}
-
 function makeEmailFromTemplate(template, i) {
   // Supports:
   //  - "demo-student@demo.local" -> demo-student1@demo.local, demo-student2@...
@@ -119,10 +92,10 @@ function makeEmailFromTemplate(template, i) {
 async function main() {
   try {
     console.log('=== Enroll Demo Students into Existing Course Code (idempotent) ===');
-    console.log(`BASE_URL = ${BASE_URL}`);
 
     const courseCode = (await prompt('\nCourse code to enroll into (must already exist): ')).trim();
     if (!courseCode) throw new Error('Course code is required.');
+    const course = await findCourse(courseCode); // before any account is made
 
     const studentTemplate = (await prompt('\nStudent email template (e.g., demo-student@demo.local OR demo-student+{i}@demo.local): ')).trim();
     if (!studentTemplate.includes('@')) {
@@ -143,10 +116,12 @@ async function main() {
     }
 
     // 2) Enroll students
-    console.log(`\n=== Enrolling ${students.length} students into ${courseCode} ===`);
+    console.log(`\n=== Enrolling ${students.length} students into ${course.name} (${course.code}) ===`);
+    let added = 0;
     for (const s of students) {
-      await enrollStudent(courseCode, s.id);
+      if (await enrollUser(course.id, s.id)) added += 1;
     }
+    console.log(`✔ ${added} enrolled, ${students.length - added} already in the class`);
 
     console.log('\n🎉 Done.');
     console.log(`All demo accounts use password: ${PASSWORD}`);
@@ -156,18 +131,8 @@ async function main() {
     }
 
   } catch (error) {
-    if (error.response) {
-      console.error('\n❌ API Error:');
-      console.error(`  URL:     ${error.config?.url}`);
-      console.error(`  Method:  ${error.config?.method?.toUpperCase()}`);
-      console.error(`  Status:  ${error.response.status} ${error.response.statusText}`);
-      console.error(`  Message: ${JSON.stringify(error.response.data)}`);
-    } else if (error.request) {
-      console.error('\n❌ No response received from server:');
-      console.error(error.request);
-    } else {
-      console.error('\n❌ Error:', error.message);
-    }
+    console.error('\n❌ Error:', error.message);
+    process.exitCode = 1;
   } finally {
     rl.close();
     await db.end();

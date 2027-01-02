@@ -41,6 +41,7 @@ refresh the installed scripts.
 | `weekly/` | newest 8 | first dump of each ISO week (hard link, no extra space) |
 | `monthly/` | newest 12 | first dump of each month (hard link) |
 | `pre-deploy/` | newest 10 | taken by `deploy-production.sh` before it changes anything |
+| `pre-upgrade/` | newest 10 | taken by `upgrade.sh` once the app has stopped, before it migrates |
 | `pre-restore/` | newest 10 | taken by `restore-db.sh` before it replaces the database |
 
 Each dump is checked before it is kept: gzip integrity, the dump's completion

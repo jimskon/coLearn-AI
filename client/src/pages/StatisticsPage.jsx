@@ -189,7 +189,7 @@ export default function StatisticsPage() {
         <h1 className="h2 mb-1">Statistics</h1>
         <div className="text-muted">
           Choose one or more courses and generate participation, revision, and AI-gating statistics.
-          Tests and instructor sandbox runs are excluded.
+          Tests, instructor sandbox runs, and runs of students left out of research are excluded.
         </div>
       </div>
 

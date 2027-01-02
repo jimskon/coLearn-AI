@@ -1,7 +1,10 @@
 // /courses/controller.js
 const bcrypt = require("bcrypt");
 const db = require("../db");
-const { inferActivityTypeFromActivity, inferAuthoredModeFromActivity } = require('../utils/activityType');
+const { openTestRun } = require('./testStudent');
+const { runClosedReason } = require('./schedule');
+const { mayEditCourse, myPart, staffRole } = require('./staff');
+const { inferActivityTypeFromActivity, inferAuthoredModeFromActivity, inferTypesForList, openToStudents } = require('../utils/activityType');
 const { ensureDemoModeSchema } = require('../utils/demoModeSchema');
 const { ensureEndedAtSchema } = require('../utils/instanceEnded');
 
@@ -34,16 +37,17 @@ async function getAllCourses(req, res) {
       LEFT JOIN pogil_classes pc ON c.class_id = pc.id
       LEFT JOIN users u ON c.instructor_id = u.id
       LEFT JOIN course_enrollments ce ON c.id = ce.course_id
+      LEFT JOIN course_staff cs ON c.id = cs.course_id AND cs.user_id = ?
     `;
 
     let whereClause = '';
-    let params = [];
+    let params = [userId];
 
     if (role !== 'root') {
       whereClause = `
-        WHERE c.instructor_id = ? OR ce.student_id = ?
+        WHERE c.instructor_id = ? OR ce.student_id = ? OR cs.user_id IS NOT NULL
       `;
-      params = [userId, userId];
+      params = [userId, userId, userId];
     }
 
     const [courses] = await db.query(`${coursesQuery} ${whereClause} ORDER BY year DESC, semester ASC`, params);
@@ -152,9 +156,7 @@ async function updateCourse(req, res) {
     const [rows] = await db.query("SELECT instructor_id FROM courses WHERE id = ?", [courseId]);
     if (!rows.length) return res.status(404).json({ error: "Instance not found" });
 
-    const isOwner = user.id === rows[0].instructor_id;
-    const isAdmin = user.role === "root" || user.role === "creator";
-    if (!isOwner && !isAdmin) return res.status(403).json({ error: "Unauthorized" });
+    if (!(await mayEditCourse(user, { id: courseId, ...rows[0] }))) return res.status(403).json({ error: "Unauthorized" });
 
     await db.query(
       `UPDATE courses SET name = ?, code = ?, section = ?, semester = ?, year = ? WHERE id = ?`,
@@ -247,6 +249,10 @@ async function deleteCourse(req, res) {
 
     await deleteRowsIfPresent(conn, 'audit_log', 'course_id', courseId);
     await conn.query('DELETE FROM course_enrollments WHERE course_id = ?', [courseId]);
+    // Its test student has nothing left to belong to.
+    if (await tableHasColumn(conn, 'test_students', 'user_id')) {
+      await conn.query('DELETE FROM users WHERE id IN (SELECT user_id FROM test_students WHERE course_id = ?)', [courseId]);
+    }
     await conn.query("DELETE FROM courses WHERE id = ?", [courseId]);
     await conn.commit();
     res.json({ success: true });
@@ -259,211 +265,210 @@ async function deleteCourse(req, res) {
   }
 }
 
-// GET activities for a course, with student instance info
-// GET activities for a course, returning one row per activity_instance (i.e. per group)
-async function getCourseActivities(req, res) {
-  const { courseId } = req.params;
-  const userId = req.user?.id;
-
-  console.log("🔍 getCourseActivities for course:", courseId, "and user:", userId);
+// The class library's activities as this user sees them in one course. Used by
+// the activities page and by the class page (overview.js).
+async function listCourseActivities(courseId, user) {
+  const userId = user.id;
+  const role = user.role;
   try { await ensureEndedAtSchema(); } catch (err) { console.error('ended_at schema:', err); }
 
-  if (!userId) {
-    return res.status(401).json({ error: "Unauthorized" });
-  }
-
-  try {
-    const role = req.user?.role;
-
-    // Students are filtered after activity type inference so demos remain visible
-    // even before they have any instances/groups.
-    const studentHaving = '';
-    const [rows] = await db.query(
-      `
+  // Students are filtered after activity type inference so demos remain visible
+  // even before they have any instances/groups.
+  const studentHaving = '';
+  // Group 0 holds sandbox runs, which is where the test student works.
+  const ownRun = user.testCourseId ? '' : 'AND COALESCE(ai2.group_number, 1) <> 0';
+  const [rows] = await db.query(
+    `
   SELECT 
-    a.id AS activity_id,
-    a.name AS activity_name,
-    a.title AS activity_title,
-    a.order_index AS activity_index,
-    a.is_test AS is_test,
-    a.sheet_url AS sheet_url,
-    a.source_type AS source_type,
-    a.content_text AS content_text,
-    COALESCE(pc.demo_mode, 0) AS class_demo_mode,
+  a.id AS activity_id,
+  a.name AS activity_name,
+  a.title AS activity_title,
+  a.order_index AS activity_index,
+  a.is_test AS is_test,
+  a.sheet_url AS sheet_url,
+  a.source_type AS source_type,
+  a.content_text AS content_text,
+  COALESCE(pc.demo_mode, 0) AS class_demo_mode,
 
-    -- instance id
-    (
-      SELECT ai2.id
-      FROM activity_instances ai2
-      JOIN group_members gm ON gm.activity_instance_id = ai2.id
-      WHERE ai2.activity_id = a.id
-        AND ai2.course_id = c.id
-        AND COALESCE(ai2.group_number, 1) <> 0
-        AND gm.student_id = ?
-      LIMIT 1
-    ) AS instance_id,
+  -- instance id
+  (
+    SELECT ai2.id
+    FROM activity_instances ai2
+    JOIN group_members gm ON gm.activity_instance_id = ai2.id
+    WHERE ai2.activity_id = a.id
+      AND ai2.course_id = c.id
+      ${ownRun}
+      AND gm.student_id = ?
+    LIMIT 1
+  ) AS instance_id,
 
-    -- submitted_at
-    (
-      SELECT ai2.submitted_at
-      FROM activity_instances ai2
-      JOIN group_members gm ON gm.activity_instance_id = ai2.id
-      WHERE ai2.activity_id = a.id
-        AND ai2.course_id = c.id
-        AND COALESCE(ai2.group_number, 1) <> 0
-        AND gm.student_id = ?
-      LIMIT 1
-    ) AS submitted_at,
+  -- submitted_at
+  (
+    SELECT ai2.submitted_at
+    FROM activity_instances ai2
+    JOIN group_members gm ON gm.activity_instance_id = ai2.id
+    WHERE ai2.activity_id = a.id
+      AND ai2.course_id = c.id
+      ${ownRun}
+      AND gm.student_id = ?
+    LIMIT 1
+  ) AS submitted_at,
 
-    -- instance_status (keep for now, but no longer primary)
-    (
-      SELECT ai2.status
-      FROM activity_instances ai2
-      JOIN group_members gm ON gm.activity_instance_id = ai2.id
-      WHERE ai2.activity_id = a.id
-        AND ai2.course_id = c.id
-        AND COALESCE(ai2.group_number, 1) <> 0
-        AND gm.student_id = ?
-      LIMIT 1
-    ) AS instance_status,
+  -- instance_status (keep for now, but no longer primary)
+  (
+    SELECT ai2.status
+    FROM activity_instances ai2
+    JOIN group_members gm ON gm.activity_instance_id = ai2.id
+    WHERE ai2.activity_id = a.id
+      AND ai2.course_id = c.id
+      ${ownRun}
+      AND gm.student_id = ?
+    LIMIT 1
+  ) AS instance_status,
 
-    -- 🔥 NEW: progress_status (source of truth)
-    (
-      SELECT ai2.progress_status
-      FROM activity_instances ai2
-      JOIN group_members gm ON gm.activity_instance_id = ai2.id
-      WHERE ai2.activity_id = a.id
-        AND ai2.course_id = c.id
-        AND COALESCE(ai2.group_number, 1) <> 0
-        AND gm.student_id = ?
-      LIMIT 1
-    ) AS progress_status,
+  -- 🔥 NEW: progress_status (source of truth)
+  (
+    SELECT ai2.progress_status
+    FROM activity_instances ai2
+    JOIN group_members gm ON gm.activity_instance_id = ai2.id
+    WHERE ai2.activity_id = a.id
+      AND ai2.course_id = c.id
+      ${ownRun}
+      AND gm.student_id = ?
+    LIMIT 1
+  ) AS progress_status,
 
-    -- 🔥 NEW: completed_groups
-    (
-      SELECT ai2.completed_groups
-      FROM activity_instances ai2
-      JOIN group_members gm ON gm.activity_instance_id = ai2.id
-      WHERE ai2.activity_id = a.id
-        AND ai2.course_id = c.id
-        AND COALESCE(ai2.group_number, 1) <> 0
-        AND gm.student_id = ?
-      LIMIT 1
-    ) AS completed_groups,
+  -- 🔥 NEW: completed_groups
+  (
+    SELECT ai2.completed_groups
+    FROM activity_instances ai2
+    JOIN group_members gm ON gm.activity_instance_id = ai2.id
+    WHERE ai2.activity_id = a.id
+      AND ai2.course_id = c.id
+      ${ownRun}
+      AND gm.student_id = ?
+    LIMIT 1
+  ) AS completed_groups,
 
-    -- 🔥 NEW: total_groups
-    (
-      SELECT ai2.total_groups
-      FROM activity_instances ai2
-      JOIN group_members gm ON gm.activity_instance_id = ai2.id
-      WHERE ai2.activity_id = a.id
-        AND ai2.course_id = c.id
-        AND COALESCE(ai2.group_number, 1) <> 0
-        AND gm.student_id = ?
-      LIMIT 1
-    ) AS total_groups,
+  -- 🔥 NEW: total_groups
+  (
+    SELECT ai2.total_groups
+    FROM activity_instances ai2
+    JOIN group_members gm ON gm.activity_instance_id = ai2.id
+    WHERE ai2.activity_id = a.id
+      AND ai2.course_id = c.id
+      ${ownRun}
+      AND gm.student_id = ?
+    LIMIT 1
+  ) AS total_groups,
 
-    -- Ended - incomplete (everyone left before finishing; research/autoEnd.js)
-    (
-      SELECT ai2.ended_at
-      FROM activity_instances ai2
-      JOIN group_members gm ON gm.activity_instance_id = ai2.id
-      WHERE ai2.activity_id = a.id
-        AND ai2.course_id = c.id
-        AND COALESCE(ai2.group_number, 1) <> 0
-        AND gm.student_id = ?
-      LIMIT 1
-    ) AS ended_at,
+  -- Ended - incomplete (everyone left before finishing; research/autoEnd.js)
+  (
+    SELECT ai2.ended_at
+    FROM activity_instances ai2
+    JOIN group_members gm ON gm.activity_instance_id = ai2.id
+    WHERE ai2.activity_id = a.id
+      AND ai2.course_id = c.id
+      ${ownRun}
+      AND gm.student_id = ?
+    LIMIT 1
+  ) AS ended_at,
 
-    COUNT(ai.id) AS group_count,
-    MAX(ai.status = 'in_progress') AS is_ready,
-    MAX(COALESCE(ai.hidden, 0)) AS hidden
+  COUNT(ai.id) AS group_count,
+  MAX(ai.status = 'in_progress') AS is_ready,
+  COALESCE(MAX(ci.hidden), MAX(ai.hidden), 0) AS hidden
 
   FROM pogil_activities a
   JOIN courses c ON a.class_id = c.class_id
   LEFT JOIN pogil_classes pc ON pc.id = c.class_id
   LEFT JOIN activity_instances ai
-    ON ai.activity_id = a.id
+  ON ai.activity_id = a.id
    AND ai.course_id = c.id
    AND COALESCE(ai.group_number, 1) <> 0
+  LEFT JOIN course_items ci ON ci.course_id = c.id AND ci.activity_id = a.id
   WHERE c.id = ?
   GROUP BY a.id, a.name, a.title, a.order_index, a.is_test
   ${studentHaving}
   ORDER BY a.order_index ASC
   `,
-      [
-        userId, // instance_id
-        userId, // submitted_at
-        userId, // instance_status
-        userId, // progress_status
-        userId, // completed_groups
-        userId, // total_groups
-        userId, // ended_at
-        courseId
-      ]
-    );
+    [
+      userId, // instance_id
+      userId, // submitted_at
+      userId, // instance_status
+      userId, // progress_status
+      userId, // completed_groups
+      userId, // total_groups
+      userId, // ended_at
+      courseId
+    ]
+  );
 
-    const activities = await Promise.all(rows.map(async (row) => {
-      const activityType = await inferActivityTypeFromActivity(row);
-      const authoredMode = await inferAuthoredModeFromActivity(row);
-      const isTest = activityType === 'test';
-      const is_test = row.is_test; // 1 / 0 / null
-      const status = (row.progress_status || '').toLowerCase();
-      const tg = Number(row.total_groups || 0);
-      const cg = Number(row.completed_groups || 0);
+  const activities = await Promise.all(rows.map(async (row) => {
+    const { activityType, authoredMode } = await inferTypesForList(row);
+    const isTest = activityType === 'test';
+    const is_test = row.is_test; // 1 / 0 / null
+    const status = (row.progress_status || '').toLowerCase();
+    const tg = Number(row.total_groups || 0);
+    const cg = Number(row.completed_groups || 0);
 
-      let student_status = 'not_started';
+    let student_status = 'not_started';
 
-      if (status === 'completed' || (tg > 0 && cg >= tg)) {
-        student_status = 'complete';
-      } else if (row.ended_at) {
-        student_status = 'ended';
-      } else if (status === 'not_started' || (!status && cg === 0)) {
-        student_status = 'not_started';
-      } else {
-        student_status = 'in_progress';
-      }
-      const isComplete = student_status === 'complete';
+    if (status === 'completed' || (tg > 0 && cg >= tg)) {
+      student_status = 'complete';
+    } else if (row.ended_at) {
+      student_status = 'ended';
+    } else if (status === 'not_started' || (!status && cg === 0)) {
+      student_status = 'not_started';
+    } else {
+      student_status = 'in_progress';
+    }
+    const isComplete = student_status === 'complete';
 
-      return {
-        activity_id: row.activity_id,
-        activity_name: row.activity_name,
-        title: row.activity_title || row.activity_name,
-        order_index: row.activity_index,
+    return {
+      activity_id: row.activity_id,
+      activity_name: row.activity_name,
+      title: row.activity_title || row.activity_name,
+      order_index: row.activity_index,
 
-        is_test,
-        activity_type: activityType,
-        authored_mode: authoredMode,
-        isTest,
-        isTestKnown: true,
+      is_test,
+      activity_type: activityType,
+      authored_mode: authoredMode,
+      isTest,
+      isTestKnown: true,
 
-        instance_id: row.instance_id || null,
-        submitted_at: row.submitted_at || null,
-        instance_status: row.instance_status || null,
+      instance_id: row.instance_id || null,
+      submitted_at: row.submitted_at || null,
+      instance_status: row.instance_status || null,
 
-        student_status,
-        is_complete: isComplete,
+      student_status,
+      is_complete: isComplete,
 
-        is_ready: !!row.is_ready,
-        has_groups: row.group_count > 0,
-        hidden: !!row.hidden,
-        class_demo_mode: Boolean(row.class_demo_mode),
-      };
-    }));
+      is_ready: !!row.is_ready,
+      has_groups: row.group_count > 0,
+      hidden: !!row.hidden,
+      class_demo_mode: Boolean(row.class_demo_mode),
+    };
+  }));
 
-    const visibleActivities = role === 'student'
-      ? activities.filter(
-          (activity) =>
-        !activity.hidden &&
-        (activity.activity_type === 'demo'
-          || activity.activity_type === 'playground'
-          || activity.activity_type === 'assignment'
-          || activity.has_groups
-          || activity.class_demo_mode)
-        )
-      : activities;
+  const visibleActivities = role === 'student'
+    ? activities.filter((activity) => openToStudents({
+        activityType: activity.activity_type,
+        setUp: activity.has_groups,
+        hidden: activity.hidden,
+        demoClass: activity.class_demo_mode,
+      }))
+    : activities;
 
-    res.json(visibleActivities);
+  return visibleActivities;
+}
+
+// GET activities for a course
+async function getCourseActivities(req, res) {
+  if (!req.user?.id) {
+    return res.status(401).json({ error: "Unauthorized" });
+  }
+  try {
+    res.json(await listCourseActivities(req.params.courseId, req.user));
   } catch (err) {
     console.error("❌ Error fetching activities for course:", err);
     res.status(500).json({ error: "Failed to fetch activities" });
@@ -497,17 +502,25 @@ async function resolveStudentActivityLaunch(req, res) {
       return res.status(404).json({ error: 'This activity is not available in this course.' });
     }
 
-    if (user.role !== 'student') {
+    const helps = user.testCourseId ? null : await staffRole(courseId, user.id);
+    if (user.role !== 'student' || helps) {
       // Mirror the same routing logic CourseActivitiesPage uses for instructors:
       // tests → test-setup, groups → view-groups
       const isTest = (await inferActivityTypeFromActivity(courseActivity)) === 'test';
       const destination = isTest
-        ? `/test-setup/${courseId}/${activityId}`
+        ? `/${helps === 'ta' ? 'view-tests' : 'test-setup'}/${courseId}/${activityId}`
         : `/view-groups/${courseId}/${activityId}`;
       return res.json({
         destination,
         activity_title: courseActivity.title,
       });
+    }
+
+    if (user.testCourseId) {
+      if (user.testCourseId !== courseId) return res.status(403).json({ error: 'You are viewing another class as a student.' });
+      const { status, error, instanceId } = await openTestRun(user, activityId);
+      if (error) return res.status(status).json({ error });
+      return res.json({ destination: `/run/${instanceId}`, instance_id: instanceId, activity_title: courseActivity.title });
     }
 
     const [[enrollment]] = await db.query(
@@ -526,7 +539,6 @@ async function resolveStudentActivityLaunch(req, res) {
           AND ai.activity_id = ?
           AND gm.student_id = ?
           AND COALESCE(ai.group_number, 1) <> 0
-          AND COALESCE(ai.hidden, 0) = 0
         ORDER BY ai.id DESC
         LIMIT 1`,
       [courseId, activityId, user.id],
@@ -536,6 +548,8 @@ async function resolveStudentActivityLaunch(req, res) {
         error: 'This activity is not ready for you yet. Your instructor may still need to activate it or assign you to a group.',
       });
     }
+    const closed = await runClosedReason(db, instance.instance_id);
+    if (closed) return res.status(409).json(closed);
 
     return res.json({
       destination: `/run/${Number(instance.instance_id)}`,
@@ -580,6 +594,7 @@ async function getUserEnrollments(req, res) {
 
 // POST enroll in a course by course code
 async function enrollByCode(req, res) {
+  if (req.user?.testCourseId) return res.status(403).json({ error: 'The test student cannot join classes.' });
   const { userId, code } = req.body;
   console.log("enrollByCode:", userId, code);
 
@@ -603,6 +618,10 @@ async function enrollByCode(req, res) {
 
     if (enrollments.length > 0) {
       return res.status(400).json({ error: "Already joined this instance" });
+    }
+
+    if (await staffRole(course.id, userId)) {
+      return res.status(400).json({ error: "You help teach this class already. It is in your list of classes." });
     }
 
     // Enroll the user
@@ -660,9 +679,7 @@ async function addStudentsToCourse(req, res) {
   const [courseRows] = await db.query(`SELECT instructor_id FROM courses WHERE id = ?`, [courseId]);
   if (!courseRows.length) return res.status(404).json({ error: "Instance not found" });
 
-  const isOwner = user.id === courseRows[0].instructor_id;
-  const isAdmin = user.role === 'root' || user.role === 'creator';
-  if (!isOwner && !isAdmin) return res.status(403).json({ error: "Unauthorized" });
+  if (!(await mayEditCourse(user, { id: courseId, ...courseRows[0] }))) return res.status(403).json({ error: "Unauthorized" });
 
   const input = Array.isArray(req.body?.students) ? req.body.students : [];
   if (input.length === 0) return res.status(400).json({ error: "No students provided" });
@@ -705,6 +722,11 @@ async function addStudentsToCourse(req, res) {
         created = true;
       }
 
+      if (!created && (await staffRole(courseId, studentId))) {
+        results.push({ name, email, status: 'staff', error: 'Helps teach this class' });
+        continue;
+      }
+
       const [enr] = await db.query(
         `INSERT IGNORE INTO course_enrollments (student_id, course_id) VALUES (?, ?)`,
         [studentId, courseId]
@@ -740,10 +762,7 @@ async function unenrollStudentFromCourse(req, res) {
   }
 
   const course = result[0];
-  const isOwner = user.id === course.instructor_id;
-  const isAdmin = user.role === 'root' || user.role === 'creator';
-
-  if (!isOwner && !isAdmin) {
+  if (!(await mayEditCourse(user, { id: courseId, ...course }))) {
     return res.status(403).json({ error: "Unauthorized" });
   }
 
@@ -775,7 +794,7 @@ async function getCourseInfo(req, res) {
       return res.status(404).json({ error: "Instance not found" });
     }
 
-    res.json(rows[0]);
+    res.json({ ...rows[0], ...(await myPart(req.user, rows[0])) });
   } catch (err) {
     console.error("❌ Error fetching course info:", err);
     res.status(500).json({ error: "Failed to get instance info" });
@@ -812,7 +831,7 @@ async function getCourseProgress(req, res) {
     const activitiesRows = [];
     for (const row of allNonTestRows) {
       const aType = await inferActivityTypeFromActivity(row);
-      if (aType === 'group' || aType === 'playground') {
+      if (aType === 'group') {
         activitiesRows.push(row);
       }
     }
@@ -1099,32 +1118,6 @@ async function getCourseTestResults(req, res) {
   }
 }
 
-// PUT /api/courses/:courseId/activities/:activityId/hidden
-// Body: { hidden: true/false }
-async function setCourseActivityHidden(req, res) {
-  const { courseId, activityId } = req.params;
-  const hidden = req.body?.hidden ? 1 : 0;
-
-  const role = req.user?.role;
-  if (!['instructor', 'root', 'creator'].includes(role)) {
-    return res.status(403).json({ error: 'Forbidden' });
-  }
-
-  try {
-    const [result] = await db.query(
-      `UPDATE activity_instances
-       SET hidden = ?
-       WHERE course_id = ? AND activity_id = ?`,
-      [hidden, courseId, activityId]
-    );
-
-    return res.json({ ok: true, hidden: !!hidden, affected: result.affectedRows || 0 });
-  } catch (err) {
-    console.error('❌ setCourseActivityHidden:', err);
-    return res.status(500).json({ error: 'Failed to update hidden flag' });
-  }
-}
-
 // /courses/controller.js
 async function getGroupsConfigForActivity(req, res) {
   const { courseId, sourceActivityId } = req.params;
@@ -1294,6 +1287,7 @@ async function getCourseHWResults(req, res) {
 
 
 module.exports = {
+  listCourseActivities,
   getAllCourses,
   createCourse,
   deleteCourse,
@@ -1310,6 +1304,5 @@ module.exports = {
   getCourseProgress,
   getCourseTestResults,
   getCourseHWResults,
-  setCourseActivityHidden,
   getGroupsConfigForActivity,
 };

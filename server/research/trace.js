@@ -22,8 +22,23 @@ const AUDIT_TYPES = [
 // requests don't refetch remote documents.
 const metaCache = new Map();
 
+// A survey asks for opinions and is usually answered alone, so its runs are not
+// group work: \mode{survey}, or a group activity with nothing but survey
+// questions. The live app has no survey mode and runs these as group activities.
+function researchActivityType(lines, questions, { fallbackIsTest = false } = {}) {
+  const type = inferAuthoredModeFromLines(lines, { fallbackIsTest });
+  if (type !== 'group') return type;
+  const list = [...questions.values()];
+  const survey = lines.some((l) => /^\s*\\mode\{\s*survey\s*\}\s*$/i.test(String(l ?? ''))) ||
+    (list.length > 0 && list.every((q) => q.isSurvey));
+  return survey ? 'survey' : 'group';
+}
+
 async function loadMeta(activity) {
-  const key = `${activity.id}:${activity.source_revision ?? ''}:${activity.source_updated_at ?? ''}:${activity.is_test ?? ''}`;
+  // A saved version never changes; the activity itself is cached per revision.
+  const key = activity.version_id
+    ? `v${activity.version_id}:${activity.is_test ?? ''}`
+    : `${activity.id}:${activity.source_revision ?? ''}:${activity.source_updated_at ?? ''}:${activity.is_test ?? ''}`;
   if (metaCache.has(key)) return metaCache.get(key);
   let lines = [];
   let available = true;
@@ -34,26 +49,60 @@ async function loadMeta(activity) {
   } catch {
     available = false;
   }
+  const found = extractActivityResearchMeta(lines);
   const meta = {
-    ...extractActivityResearchMeta(lines),
+    ...found,
     available: available && lines.length > 0,
     // Full markup, for exports that show students' answers in context.
     sourceText: lines.map((l) => String(l ?? '')).join('\n'),
     // Authored \mode{...}: group (the default), assignment, practice, demo,
-    // playground, or test. Unreadable markup falls back like the live app does.
-    activityType: inferAuthoredModeFromLines(lines, { fallbackIsTest: Number(activity.is_test) === 1 }),
+    // or test; or survey. Unreadable markup falls back like the live app does.
+    activityType: researchActivityType(lines, found.questions, { fallbackIsTest: Number(activity.is_test) === 1 }),
   };
   metaCache.set(key, meta);
   return meta;
 }
 
+/**
+ * The version each run works on. None before migration 031: an upgrade
+ * fingerprints past work with this code before it migrates the database.
+ */
+async function versionsOfRuns(db, instanceIds) {
+  try {
+    const [rows] = await db.query(
+      'SELECT id, activity_version_id AS versionId FROM activity_instances WHERE id IN (?) AND activity_version_id IS NOT NULL',
+      [instanceIds]
+    );
+    return new Map(rows.map((r) => [r.id, r.versionId]));
+  } catch (err) {
+    if (err?.code !== 'ER_BAD_FIELD_ERROR') throw err;
+    return new Map();
+  }
+}
+
+/** Saved versions (activities/versions.js) by id. */
+async function loadVersions(db, ids) {
+  const wanted = [...new Set(ids.filter(Boolean))];
+  if (!wanted.length) return new Map();
+  const [rows] = await db.query(
+    'SELECT id, version_number AS number, content_text AS text FROM activity_versions WHERE id IN (?)',
+    [wanted]
+  );
+  return new Map(rows.map((v) => [v.id, v]));
+}
+
+const atVersion = (activity, version) => ({
+  ...activity, version_id: version.id, source_type: 'local', content_text: version.text,
+});
+
 const toMs = (value) => (value == null ? null : new Date(value).getTime());
 
 /**
  * @param {object} db  mysql2 pool
- * @param {{courseIds:number[], from?:Date, to?:Date, activityId?:number}} scope
+ * @param {{courseIds:number[], from?:Date, to?:Date, activityId?:number, leaveOut?:Set<number>}} scope
+ *   leaveOut: runs of students who are not part of the research (./participants.js)
  */
-async function loadResearchTrace(db, { courseIds, from = null, to = null, activityId = null }) {
+async function loadResearchTrace(db, { courseIds, from = null, to = null, activityId = null, leaveOut = null }) {
   const excluded = {
     tests: 0,
     sandboxRuns: 0,
@@ -61,6 +110,7 @@ async function loadResearchTrace(db, { courseIds, from = null, to = null, activi
     noStudentMembers: 0,
     outsideDateRange: 0,
     duplicateRows: 0,
+    ...(leaveOut ? { studentsLeftOut: 0 } : {}),
   };
 
   const [courses] = await db.query(
@@ -93,6 +143,7 @@ async function loadResearchTrace(db, { courseIds, from = null, to = null, activi
       excluded.outsideDateRange += 1;
       return false;
     }
+    if (leaveOut?.has(i.id)) { excluded.studentsLeftOut += 1; return false; }
     return true;
   });
 
@@ -191,10 +242,21 @@ async function loadResearchTrace(db, { courseIds, from = null, to = null, activi
        FROM pogil_activities WHERE id IN (?)`,
     [activityIds]
   );
+  // Each run is read against the version its group worked on. An activity's
+  // own entry describes the newest text any of these runs used.
+  const versionIds = await versionsOfRuns(db, instanceIds);
+  for (const i of instances) i.versionId = versionIds.get(i.id) ?? null;
+  const versions = await loadVersions(db, [...versionIds.values()]);
   const activities = new Map();
   for (const a of activityRows) {
-    const meta = await loadMeta(a);
-    activities.set(a.id, { id: a.id, name: a.name, title: a.title, activityType: meta.activityType, meta });
+    const runs = instances.filter((i) => i.activityId === a.id);
+    for (const run of runs) {
+      const version = versions.get(run.versionId);
+      run.versionNumber = version?.number ?? null;
+      run.meta = await loadMeta(version ? atVersion(a, version) : a);
+    }
+    const newest = runs.reduce((x, y) => ((y.versionNumber ?? Infinity) > (x.versionNumber ?? Infinity) ? y : x));
+    activities.set(a.id, { id: a.id, name: a.name, title: a.title, activityType: newest.meta.activityType, meta: newest.meta });
   }
 
   const userIds = new Set();
@@ -218,4 +280,4 @@ async function loadResearchTrace(db, { courseIds, from = null, to = null, activi
   };
 }
 
-module.exports = { loadResearchTrace, loadMeta, RESEARCH_KEY_REGEXP };
+module.exports = { loadResearchTrace, loadMeta, researchActivityType, loadVersions, atVersion, RESEARCH_KEY_REGEXP };

@@ -128,3 +128,12 @@ test('a newly added field is introduced after the prompt', () => {
   const at = (needle) => out.findIndex((line) => line.includes(needle));
   assert.ok(at('\\followupprompt') < at('\\info{'), 'new field goes near the top');
 });
+
+test('a rubric in braces is one line, and the rest of the question is kept', () => {
+  const inBraces = [...QUESTION.slice(0, 11), '\\score{5,response}{Award full marks.}', '\\info{After the score.}', '\\endquestion'];
+  const source = ['\\questiongroup{G}', ...inBraces, '\\endquestiongroup'].join('\n');
+  const at = { sourceMeta: { ...block.sourceMeta, endQuestionLine: 1 + inBraces.length } };
+  const save = (points) => serializeQuestionComponent(source, at, { ...baseEdits, responseScorePoints: points, responseScoreInstructions: 'Award full marks.' }, null, null);
+  assert.equal(save(''), source);
+  assert.equal(save('6'), source.replace('\\score{5,response}{Award full marks.}', '\\score{6,response}\nAward full marks.\n\\endscore'));
+});

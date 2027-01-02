@@ -4,10 +4,12 @@
 #   scripts/restore-db.sh --check FILE          # verify a dump, change nothing
 #   scripts/restore-db.sh FILE                  # replace the live database
 #   scripts/restore-db.sh FILE --into OTHER_DB  # load into another (existing) database
+#   scripts/restore-db.sh --exact FILE          # also drop tables the dump does not have
 #
 # Replacing the live database first takes a "pre-restore" backup, then asks you
 # to type the database name. Stop the app first (pm2 stop colearn-ai) so no one
-# writes while it loads. Tables that exist now but not in the dump are left alone.
+# writes while it loads. Tables that exist now but not in the dump are left alone,
+# unless you add --exact, which upgrade.sh uses to undo a failed upgrade.
 #
 # To recover only some rows (say, one deleted activity and its student work),
 # load the dump into a spare database with --into and copy the rows across;
@@ -21,13 +23,14 @@ APP_DIR="${APP_DIR:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 ENV_FILE="${ENV_FILE:-$APP_DIR/server/.env}"
 BACKUP_DIR="${BACKUP_DIR:-$HOME/colearn-backups}"
 
-FILE=""; INTO=""; CHECK=0; YES=0
+FILE=""; INTO=""; CHECK=0; YES=0; EXACT=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --check) CHECK=1; shift ;;
     --into) INTO="$2"; shift 2 ;;
     --yes) YES=1; shift ;;
-    -h|--help) sed -n '2,15p' "$0"; exit 0 ;;
+    --exact) EXACT=1; shift ;;
+    -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
     -*) echo "unknown option: $1" >&2; exit 2 ;;
     *) FILE="$1"; shift ;;
   esac
@@ -74,7 +77,7 @@ if [[ "$TARGET" == "$DB_NAME" ]]; then
   echo
   echo "This REPLACES the live database '$DB_NAME' with the contents of:"
   echo "  $(basename "$FILE")"
-  if command -v pm2 >/dev/null && pm2 jlist 2>/dev/null | grep -q '"status":"online"'; then
+  if (( ! YES )) && command -v pm2 >/dev/null && pm2 jlist 2>/dev/null | grep -q '"status":"online"'; then
     echo "pm2 apps are still running; stopping the app first (pm2 stop colearn-ai) is recommended."
   fi
   if (( ! YES )); then
@@ -87,6 +90,18 @@ fi
 
 echo "loading into $TARGET..."
 gzip -dc "$FILE" | "$CLI_BIN" --defaults-extra-file="$CNF" "$TARGET"
+if (( EXACT )); then
+  in_dump="$(gzip -dc "$FILE" | sed -n 's/^CREATE TABLE `\([^`]*\)`.*/\1/p' | sort)"
+  # Never drop anything on a table list that does not add up.
+  [[ "$tables" -gt 0 && "$(wc -l <<<"$in_dump")" -eq "$tables" ]] || { echo "cannot read the dump's table list" >&2; exit 1; }
+  extra="$(comm -13 <(echo "$in_dump") \
+    <("$CLI_BIN" --defaults-extra-file="$CNF" -N -B -e \
+      "SELECT table_name FROM information_schema.tables WHERE table_schema = DATABASE() AND table_type = 'BASE TABLE'" "$TARGET" | sort))"
+  for table in $extra; do
+    "$CLI_BIN" --defaults-extra-file="$CNF" -e "SET FOREIGN_KEY_CHECKS=0; DROP TABLE \`$table\`" "$TARGET"
+    echo "dropped $table, which is not in the dump"
+  done
+fi
 loaded="$("$CLI_BIN" --defaults-extra-file="$CNF" -N -B -e \
   "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_type = 'BASE TABLE'" "$TARGET")"
 echo "done: $TARGET now has $loaded tables (dump had $tables)"

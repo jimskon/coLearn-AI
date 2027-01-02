@@ -2,7 +2,6 @@
 \mode{__MODE__}
 \studentlevel{__CLASS_LEVEL__}
 \activitycontext{__CLASS_TOPIC_DOMAIN__}
-\retries{__RETRIES_REQUIRED__}
 
 __REQUESTED_SECTION_MARKUP__
 \questiongroup{Question Group 1}

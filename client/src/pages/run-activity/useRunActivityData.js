@@ -14,9 +14,10 @@ const RELOAD_BURST_WINDOW_MS = 4000;
 const RELOAD_BURST_COOLDOWN_MS = 5000;
 
 import { API_BASE_URL } from '../../config';
-import { parseSheetToBlocks } from '../../utils/parseSheet';
+import { parseSheetToBlocks, questionKey } from '../../utils/parseSheet';
 import { parseUtcDbDatetime } from '../../utils/time';
 import { fileResponseKey } from '../../utils/fileBlocks';
+import { clockOffset } from './testStart';
 
 export default function useRunActivityData({
   instanceId,
@@ -24,6 +25,10 @@ export default function useRunActivityData({
   loadResponses = true,
   canRefreshInstanceMetadata = true,
   setActivity,
+  setRefused,
+  setQuestionsLoaded,
+  setClosedAt,
+  clockOffsetRef,
   setActiveStudentId,
   setGroupMembers,
   setExistingAnswers,
@@ -95,6 +100,7 @@ export default function useRunActivityData({
       const instanceRes = await fetch(`${API_BASE_URL}/api/activity-instances/${instanceId}`, {
         credentials: 'include',
       });
+      const receivedAt = Date.now();
       const instanceData = await instanceRes.json().catch(() => null);
 
       // Never publish a failed read into `activity`.
@@ -111,6 +117,8 @@ export default function useRunActivityData({
           status: instanceRes.status,
           body: instanceData,
         });
+        // Hidden, or not open yet: say so instead of staying empty.
+        if (instanceRes.status === 403 && instanceData?.error) setRefused(instanceData);
         return;
       }
 
@@ -133,6 +141,8 @@ export default function useRunActivityData({
       // Merging keeps the parsed fields from the previous load in place, so the
       // edge happens once on genuine first load and never again.
       setActivity((prev) => ({ ...prev, ...instanceData }));
+      setRefused(null);
+      clockOffsetRef.current = clockOffset(instanceData.server_now, receivedAt);
 
       let effective = instanceData;
 
@@ -245,7 +255,8 @@ export default function useRunActivityData({
             if (dirtyTextQidsRef.current.has(qid)) continue;
 
             const text = (entry?.response || '').trim();
-            if (!text) continue;
+            // "group": the reply to the whole question group, shown in its own box.
+            if (!text || answersData?.[`${qid}AF`]?.response === 'group') continue;
 
             // Restore the accepted/needs-revision colour along with the text.
             //
@@ -293,8 +304,28 @@ export default function useRunActivityData({
 
       {
         const docRes = await fetch(
-          `${API_BASE_URL}/api/activity-instances/${instanceId}/preview-doc`
+          `${API_BASE_URL}/api/activity-instances/${instanceId}/preview-doc`, { credentials: 'include' }
         );
+        // A test that has not started: the page waits, and asks again at the start.
+        const refusal = docRes.status === 403 ? await docRes.json().catch(() => null) : null;
+        if (refusal?.opens_at) {
+          setQuestionsLoaded(false);
+          setGroups([]);
+          setPreamble([]);
+          return;
+        }
+        // The page asks for the access code, then loads again.
+        if (refusal?.code_required) {
+          setQuestionsLoaded(false);
+          setActivity((prev) => ({ ...prev, code_entered: false }));
+          return;
+        }
+        // It ended without this student. A page that has the questions keeps
+        // them, and hands in what is on it.
+        if (refusal?.closed_at) {
+          setClosedAt(Date.parse(refusal.closed_at));
+          return;
+        }
         if (!docRes.ok) throw new Error(`instance preview failed ${docRes.status}`);
         const { lines } = await docRes.json();
 
@@ -457,12 +488,13 @@ export default function useRunActivityData({
         }
 
         setGroups(grouped);
+        setQuestionsLoaded(true);
 
         const noSet = new Set();
         for (const g of grouped) {
           for (const b of [g.intro, ...(g.content || [])]) {
             if (b?.type === 'question') {
-              const qid = `${b.groupId}${b.id}`;
+              const qid = questionKey(b);
               if (
                 isNoAI(b?.followups?.[0]) ||
                 isNoAI(b?.feedback?.[0])
@@ -491,6 +523,9 @@ export default function useRunActivityData({
     loadResponses,
     canRefreshInstanceMetadata,
     setActivity,
+    setQuestionsLoaded,
+    setClosedAt,
+    clockOffsetRef,
     setActiveStudentId,
     setGroupMembers,
     setExistingAnswers,

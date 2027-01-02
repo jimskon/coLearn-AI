@@ -20,16 +20,26 @@ function linesFromGoogleDoc(doc) {
     .filter((line) => line !== null);
 }
 
+// Reads under way, by document. A class starting a test together asks for the
+// same Doc many times at once, and Google limits how often it may be read.
+const docReads = new Map();
+
+async function readGoogleDoc(docId) {
+  const auth = await authorize();
+  const docs = google.docs({ version: 'v1', auth });
+  return docs.documents.get({ documentId: docId });
+}
+
 async function fetchGoogleDocLinesByUrl(sheetUrl) {
   const docId = extractGoogleFileId(sheetUrl);
   if (!docId) {
     throw new Error('Invalid Google Doc URL');
   }
 
-  const auth = await authorize();
-  const docs = google.docs({ version: 'v1', auth });
-  const doc = await docs.documents.get({ documentId: docId });
-  return linesFromGoogleDoc(doc);
+  if (!docReads.has(docId)) {
+    docReads.set(docId, readGoogleDoc(docId).finally(() => docReads.delete(docId)));
+  }
+  return linesFromGoogleDoc(await docReads.get(docId));
 }
 
 async function fetchGoogleDocMetadataByUrl(sheetUrl) {

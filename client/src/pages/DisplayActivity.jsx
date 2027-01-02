@@ -18,7 +18,7 @@ export default function DisplayActivity() {
       console.log('🔍 Fetching from', url);
 
       try {
-        const res = await fetch(url);
+        const res = await fetch(url, { credentials: 'include' });
         if (!res.ok) {
           console.error('❌ Server returned error:', res.status);
           return;

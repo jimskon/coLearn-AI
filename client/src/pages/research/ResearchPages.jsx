@@ -38,6 +38,8 @@ const EXCLUSION_LABELS = {
   noStudentMembers: 'Groups with no student members',
   outsideDateRange: 'Runs outside the date range',
   duplicateRows: 'Duplicate trace rows',
+  studentsLeftOut: 'Runs with a student left out of the research',
+  surveys: 'Survey activities (not group work)',
   activityTypeNotSelected: 'Runs of activity types not selected',
 };
 
@@ -103,6 +105,7 @@ export function OverviewPage() {
                 {r.filters.activityTypes ? ` · activity types ${r.filters.activityTypes.join(', ')}` : ''}
                 {r.filters.groupSize !== 'all' ? ` · group size ${r.filters.groupSize}` : ''}
                 {r.filters.questionType !== 'all' ? ` · question type ${r.filters.questionType}` : ''}
+                {r.filters.cognitiveTag && r.filters.cognitiveTag !== 'all' ? ` · cognitive tag ${r.filters.cognitiveTag}` : ''}
               </div>
             </Col>
           </Row>
@@ -193,12 +196,20 @@ export function QuestionTypePage() {
   return (
     <NeedsResult>
       {(r) => (
-        <Section
-          title="By question type"
-          note={'Types come from \\questiontype{...} in the activity. Untagged questions are "unknown"; nothing is classified automatically.'}
-        >
-          <BreakdownTable groups={r.breakdowns.questionType} countLabel="questions" countKey="questions" />
-        </Section>
+        <>
+          <Section
+            title="By question type"
+            note={'Types come from \\questiontype{...} in the activity. Untagged questions are "unknown"; nothing is classified automatically.'}
+          >
+            <BreakdownTable groups={r.breakdowns.questionType} countLabel="questions" countKey="questions" />
+          </Section>
+          <Section
+            title="By cognitive tag"
+            note={'Tags come from \\cognitivetag{...} in the activity. Untagged questions are "unknown"; nothing is classified automatically.'}
+          >
+            <BreakdownTable groups={r.breakdowns.cognitiveTag || []} countLabel="questions" countKey="questions" />
+          </Section>
+        </>
       )}
     </NeedsResult>
   );

@@ -331,11 +331,11 @@ export default function ActivityEditor() {
   useEffect(() => {
     const fetchActivity = async () => {
       try {
-        const res = await fetch(`${API_BASE_URL}/api/activities/${activityId}`);
+        const res = await fetch(`${API_BASE_URL}/api/activities/${activityId}`, { credentials: 'include' });
         const activityData = await res.json();
         setActivity(activityData);
 
-        const sourceRes = await fetch(`${API_BASE_URL}/api/activities/${activityId}/source`);
+        const sourceRes = await fetch(`${API_BASE_URL}/api/activities/${activityId}/source`, { credentials: 'include' });
         if (!sourceRes.ok) throw new Error(`activity source failed ${sourceRes.status}`);
         const sourceBody = await sourceRes.json();
         const sourceLines = Array.isArray(sourceBody?.lines) ? sourceBody.lines : [];
@@ -417,7 +417,7 @@ export default function ActivityEditor() {
     if (!confirmed) return;
 
     try {
-      const res = await fetch(`${API_BASE_URL}/api/activities/${activityId}/source`);
+      const res = await fetch(`${API_BASE_URL}/api/activities/${activityId}/source`, { credentials: 'include' });
       if (!res.ok) throw new Error(`activity source failed ${res.status}`);
       const sourceBody = await res.json();
       const lines = sourceBody?.lines;
@@ -532,6 +532,7 @@ export default function ActivityEditor() {
       const markupSpec = await specRes.text();
 
       const res = await fetch(`${API_BASE_URL}/api/ai/code/repair-markup`, {
+        credentials: 'include',
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

@@ -15,3 +15,12 @@ const LABELS = Object.fromEntries(QUESTION_TYPE_OPTIONS);
 export function questionTypeLabel(value) {
   return LABELS[value] || value || '';
 }
+
+// Display labels for \cognitivetag values, the kind of thinking a question asks for.
+export const COGNITIVE_TAG_OPTIONS = [
+  ['conceptual', 'Conceptual: what something is or means'],
+  ['mechanistic', 'Mechanistic: how or why it works'],
+  ['applied', 'Applied: use it on a case'],
+  ['evaluative', 'Evaluative: judge or compare'],
+  ['other', 'Other'],
+];

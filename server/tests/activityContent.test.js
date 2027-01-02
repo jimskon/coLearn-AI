@@ -99,6 +99,24 @@ test('loadActivitySourceLines falls back to remote doc when local content is emp
   }
 });
 
+test('a Google Doc asked for many times at once is read once, and afresh the next time', async () => {
+  const docId = 'sharedDoc12345678901234567890';
+  const docsById = { [docId]: ['\\title{Quiz}'] };
+  const { activityContent, restore } = loadActivityContent({ docsById });
+  const read = () => activityContent.fetchGoogleDocLinesByUrl(`https://docs.google.com/document/d/${docId}/edit`);
+
+  try {
+    const [one, two] = [read(), read()];
+    docsById[docId] = ['\\title{Changed}'];
+    const answers = await Promise.all([one, two]);
+    assert.deepEqual(answers[0], answers[1]);
+    assert.notEqual(answers[0], answers[1], 'each caller gets its own lines');
+    assert.deepEqual(await read(), ['\\title{Changed}']);
+  } finally {
+    restore();
+  }
+});
+
 test('sourceSyncStatus prefers matching markup over timestamps and otherwise identifies the newer copy', () => {
   const { activityContent, restore } = loadActivityContent();
 

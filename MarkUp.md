@@ -166,20 +166,26 @@ Tie-breakers:
 ### Coaching in group activities
 
 When a group submits, the AI notes which ideas its answers have, lack or get
-wrong. Fixed rules then choose one reply for the whole question group. Nobody is
+wrong. Fixed rules then choose what is said about each question. Nobody is
 told "accepted" or "rejected", and there is no limit on tries.
+
+- **Each question has its own note**, directly under it. Questions that need more
+  work are highlighted ("Work on this one"); complete ones show "✓ Done".
+- **Notes stay.** Earlier ones can be opened under the question, also after the
+  group has gone on. While a group works on one question, the notes on the others
+  do not change, and a complete answer that is left alone stays complete.
 
 | The group's work | During the planned time | Planned time is up | Extra time is up |
 |---|---|---|---|
 | Has the main ideas | Goes on. If it was very fast, one question to talk about first. | Goes on | Goes on |
-| Something missing or wrong | One question or pointer at the most important gap | The same, more direct, and **Continue** appears | Goes on, with a review |
+| Something missing or wrong | For each such question, one question or pointer at its most important gap | The same, more direct, and **Continue** appears | Goes on, with a review |
 | Hardly tried | "Talk it over first" | The same, with **Continue** | Goes on, with a review |
 | Small changes sent quickly | "Take a step back", no new hint | The same, with **Continue** | Goes on, with a review |
 | Asks the AI something | An answer that does not give the solution away | The same, with **Continue** | Goes on, with a review |
 
 - **The review** says what was good, then what was missing or wrong and what is
-  right. It is always shown when a group leaves unfinished work, and it stays
-  with the question. The `\sampleresponses` text can be opened below it.
+  right. Every unfinished question gets one when the group leaves it. The
+  `\sampleresponses` text can be opened below it.
 - **Time.** The minutes in `\section{Title}{10}` are shared equally among the
   section's question groups; time used by one shortens the later ones. Without
   minutes, a question group gets five. Extra time is 10% more, at least one
@@ -194,7 +200,7 @@ in a `\question`; the question's own setting wins.
 
 | Value | Meaning |
 |-------|---------|
-| `positive` | Default. A well-reasoned answer gets one short sentence about what was good. |
+| `positive` | Default. An answer that is well reasoned, or that the group improved, gets one short sentence about what was good. |
 | `no-positive` | A complete answer goes on without a remark. The review of unfinished work is still shown. |
 | `lenient` | Only the single most central idea of each question is needed. |
 | `brief` | Has no effect any more: replies are always short. |

@@ -1822,7 +1822,16 @@ function RunActivity({
     ].filter(Boolean).join('\n\n');
   }
 
-  // Remarks under single questions, from before the group had one reply.
+  // After a submit: bring the first question to work on, or to talk about, into view.
+  function showWhatIsLeft(groupNum) {
+    window.setTimeout(() => {
+      const group = document.querySelector(`[data-question-group="${groupNum}"]`);
+      (group?.querySelector('[data-remark="work"]') || group?.querySelector('[data-remark="follow_up"], [data-remark="question"]'))
+        ?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }, 50);
+  }
+
+  // Remarks saved by version 1.
   function clearShownFeedback(qids) {
     const without = (prev) => Object.fromEntries(
       Object.entries(prev).filter(([key]) => !qids.some((qid) => key === qid || key.startsWith(`${qid}code`)))
@@ -2084,7 +2093,7 @@ function RunActivity({
     }
 
     const { advance } = result;
-    const marks = coachingMarks(questions, { advance, open: result.open, reply: result.state?.reply });
+    const marks = coachingMarks(questions, { advance, open: result.open, remarks: result.state?.questions });
     Object.assign(answers, marks.answers);
     addSavedFileAnswers(answers);
     addGroupCodeAnswers(answers, container);
@@ -2099,6 +2108,7 @@ function RunActivity({
         return next;
       });
       setIsSubmitting(false);
+      if (!advance) showWhatIsLeft(groupNum);
       return;
     }
 
@@ -2147,6 +2157,7 @@ function RunActivity({
 
       if (!advanced) {
         await loadActivity();
+        showWhatIsLeft(groupNum);
         return;
       }
       window.setTimeout(() => {

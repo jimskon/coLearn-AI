@@ -39,20 +39,20 @@ export function shouldMoveOn({ stage, finished, busy, now, lastInputAt = 0, blan
 /**
  * The rows saved beside the answers. `questions`: { qid, kind, coached }, where
  * coached is false for a survey or a question the author keeps from the AI.
- * The reply is for the whole group; it is kept with one question so the history
- * and the exports show it, and marked AF "group" so the page does not show it twice.
+ * What was said about a question is kept with it for the history and the exports,
+ * and marked AF "group" because the page shows it from the coaching state.
  */
-export function coachingMarks(questions, { advance, open = {}, reply = null }) {
+export function coachingMarks(questions, { advance, open = {}, remarks = {} }) {
   const answers = {};
   const unanswered = [];
-  const holder = reply?.text ? (questions.find((q) => open[q.qid]) || questions.find((q) => q.coached)) : null;
 
   for (const { qid, kind, coached } of questions) {
     const isOpen = coached ? open[qid] : false; // undefined: could not be reviewed
     const passed = isOpen === false;
     answers[`${qid}S`] = passed && (advance || !coached) ? 'complete' : 'inprogress';
-    answers[`${qid}F1`] = holder?.qid === qid ? reply.text : '';
-    answers[`${qid}AF`] = holder?.qid === qid ? 'group' : 'resolved';
+    const said = isOpen === undefined ? '' : remarks[qid]?.text || '';
+    answers[`${qid}F1`] = said;
+    answers[`${qid}AF`] = said ? 'group' : 'resolved';
     if (kind === 'code') {
       answers[`${qid}CodeFeedback`] = '';
       answers[`${qid}CodeAccepted`] = passed ? 'true' : 'false';
@@ -63,6 +63,27 @@ export function coachingMarks(questions, { advance, open = {}, reply = null }) {
     else if (!passed) unanswered.push(`${qid} (evaluation error)`);
   }
   return { answers, unanswered };
+}
+
+const inWords = (list) => (list.length < 2 ? list.join('') : `${list.slice(0, -1).join(', ')} and ${list.at(-1)}`);
+
+/** Where the group stands, in one line: "1a is done. Take another look at 1b and 1c." */
+export function whereTheyStand(remarks = {}) {
+  const qids = Object.keys(remarks);
+  const open = qids.filter((qid) => remarks[qid].open);
+  if (!open.length) return '';
+  const done = qids.filter((qid) => !remarks[qid].open);
+  return [
+    done.length ? `${inWords(done)} ${done.length === 1 ? 'is' : 'are'} done.` : '',
+    `Take another look at ${inWords(open)}.`,
+  ].filter(Boolean).join(' ');
+}
+
+/** The line below a question group. Groups coached before 2.17 have one reply for all questions. */
+export function groupMessage({ reply, questions = {} }, { working }) {
+  if (reply?.kind === 'unavailable') return UNAVAILABLE_TEXT;
+  if (!Object.keys(questions).length) return reply?.text || '';
+  return working ? whereTheyStand(questions) : '';
 }
 
 /** The author's settings that go with every check. */

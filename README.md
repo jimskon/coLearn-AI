@@ -238,12 +238,12 @@ The check runs every minute (`server/research/autoEnd.js`). Events: `activity_en
 
 ## Coaching in group activities
 
-When a group submits its answers, the AI does not grade them. It notes which ideas are present, missing or wrong (`server/coaching/notes.js`), and fixed rules choose the reply from those notes, the time used and how the group works (`server/coaching/rules.js`). `MarkUp.md` describes what students see and what authors can set.
+When a group submits its answers, the AI does not grade them. It notes which ideas are present, missing or wrong (`server/coaching/notes.js`), and fixed rules choose what is said about each question from those notes, the time used and how the group works (`server/coaching/rules.js`). `MarkUp.md` describes what students see and what authors can set.
 
 - **The server keeps the clock** (`server/coaching/clock.js`). Students' pages report every 10 seconds; the server decides when **Continue** appears and when a group goes on.
 - **A group never leaves unfinished work without a review** of what was good and what was missing. What was open stays marked in the saved answers.
 - **If the AI cannot be reached**, the answers are saved, **Continue** appears, and nobody is told that something is wrong.
-- **Stored:** `coaching_groups` holds the current state of each question group of a run; `coaching_replies` holds every reply with the AI's notes. Both are removed with the run.
+- **Stored:** `coaching_groups` holds the current state of each question group of a run, with what was said about each question (`told` in its notes); `coaching_replies` holds every reply with the AI's notes. Both are removed with the run.
 - **Before restarting the server**, run migration `029` (`migrations/run-all.sh`). Without it, groups can answer and go on, but get no coaching.
 
 Tests, assignments and practice tests are graded separately and are not affected.
@@ -330,7 +330,7 @@ Every limit can be set in `server/.env`; restart the server after changing one. 
 |---|---|---|
 | `GRADING_TOKENS` | 2500 | AI grading of tests, assignments, and practice checks: one call for code and output, one for the written answer. Also **Grade This Question** and **Regrade**. |
 | `PRACTICE_HINT_TOKENS` | 300 | The hint shown in practice mode after a wrong multiple-choice pick. |
-| `COACHING_TOKENS` | 2500 | Group activities: the notes and reply for one question group. |
+| `COACHING_TOKENS` | 4000 | Group activities: the notes and reply for one question group. |
 | `GROUP_FEEDBACK_TOKENS`, `CODE_FEEDBACK_TOKENS` | 700 | The earlier check of group answers, used only by pages opened before version 2.7. |
 | `AI_BLOCK_TOKENS` | 1600 | `\ai` blocks (the inline AI assistant), for reasoning models. Older models such as `gpt-4o-mini` are capped at 500 or this value, whichever is smaller. |
 | `CREATOR_DRAFT_TOKENS` | 3500 | Activity creator: writing a first draft of an activity. |

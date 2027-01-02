@@ -34,10 +34,12 @@ const insert = async (sql, params) => (await db.query(sql, params))[0].insertId;
 const tag = `coaching-${process.pid}-${Date.now()}`;
 const plan = { sectionKey: 'section-1', sectionMinutes: 10, groupsInSection: 2, indexInSection: 0 };
 
-const noted = (status, extra = {}) => ({
-  questions: [{ qid: '1a', effort: 'real', ideas: [{ idea: 'Indexes start at 0.', main: true, status }] }],
-  asked: null, reply: null, good: 'You ran the code.', next: 'Which index printed apple?',
-  follow_up: 'What about a list of 100?', review: 'You ran the code. Indexes start at 0.', well_reasoned: false, ...extra,
+const about = (status, extra = {}) => ({
+  effort: 'real', ideas: [{ idea: 'Indexes start at 0.', main: true, status }], well_reasoned: false, asked: null, reply: null,
+  good: 'You ran the code.', next: 'Which index printed apple?', review: 'You ran the code. Indexes start at 0.', ...extra,
+});
+const noted = (status, extra) => ({
+  q1: about(status, extra), follow_up: 'What about a list of 100?', follow_up_question: 'q1',
 });
 
 async function call(method, route, body, user = ids.student) {
@@ -179,6 +181,35 @@ test('open work: a nudge, then Continue once the time is up, then a review on le
   assert.equal(Number(n), 5);
   const { body: later } = await call('GET', String(run), null, ids.partner);
   assert.deepEqual([later.groups[0].finished, later.groups[0].reply.kind], [true, 'review']);
+  assert.deepEqual([later.groups[0].questions['1a'].kind, later.groups[0].questions['1a'].earlier], ['review', ['Which index printed apple?']]);
+});
+
+test('each question keeps its own remarks, also for the other students, and a complete answer stays complete', async () => {
+  const run = await newRun();
+  const ask = (first, second) => check(run, {
+    questions: [['1a', first], ['1b', second]].map(([qid, answer]) => ({ qid, kind: 'text', questionText: 'Why?', answer })),
+  });
+  notes = { ...noted('present'), q2: about('missing') };
+  let { body } = await ask('it starts at 0', 'apple');
+  assert.deepEqual(body.open, { '1a': false, '1b': true });
+  assert.deepEqual([body.state.questions['1a'].text, body.state.questions['1b'].text], [null, 'Which index printed apple?']);
+
+  // The AI changes its mind about an answer that did not change: the group is not sent back to it.
+  notes = { ...noted('missing'), q2: about('missing', { next: 'Count from the start.' }) };
+  ({ body } = await ask('it starts at 0', 'apple is the very first one in the list'));
+  assert.deepEqual(body.open, { '1a': false, '1b': true });
+  assert.deepEqual(body.state.questions['1b'].earlier, ['Which index printed apple?']);
+
+  const { body: seen } = await call('GET', String(run), null, ids.partner);
+  assert.equal(seen.groups[0].questions['1b'].text, 'Count from the start.');
+  const { body: ticked } = await call('POST', `${run}/tick`, { groupNum: 1, plan }, ids.partner);
+  assert.deepEqual(ticked.state.questions, seen.groups[0].questions);
+  // The AI's own notes stay on the server.
+  assert.doesNotMatch(JSON.stringify(seen), /Indexes start at 0/);
+
+  const [rows] = await db.query('SELECT reply_text, notes FROM coaching_replies WHERE activity_instance_id = ? ORDER BY id', [run]);
+  assert.deepEqual(rows.map((saved) => saved.reply_text), ['1b: Which index printed apple?', '1b: Count from the start.']);
+  assert.equal(JSON.parse(rows[1].notes).told['1b'].earlier, undefined);
 });
 
 test('the extra time takes the group on', async () => {
@@ -197,9 +228,11 @@ test('a fast strong answer gets a question for somebody else, once, and no secon
   let { body } = await check(run);
   assert.deepEqual([body.advance, body.state.reply.kind, body.state.canContinue], [false, 'follow_up', true]);
   assert.equal(body.state.reply.forName, 'partner');
+  assert.deepEqual([body.state.questions['1a'].kind, body.state.questions['1a'].forName], ['follow_up', 'partner']);
   const before = calls;
   ({ body } = await check(run, { trigger: 'continue' }));
-  assert.deepEqual([body.advance, body.state.reply], [true, null]);
+  assert.deepEqual([body.advance, body.state.reply], [true, { kind: 'praise', text: 'You ran the code.', forName: null }]);
+  assert.deepEqual(body.state.questions['1a'].earlier, ['What about a list of 100?']);
   assert.equal(calls, before);
 });
 
@@ -244,4 +277,13 @@ test('an ended run gets no more coaching; clearing a run forgets it', async () =
   await db.query('UPDATE activity_instances SET ended_at = UTC_TIMESTAMP() WHERE id = ?', [run]);
   const { status } = await check(run);
   assert.ok(status >= 400 && status < 500, `status ${status}`);
+});
+
+test('notes that skip a question are asked for once more', async () => {
+  const run = await newRun();
+  const questions = ['1a', '1b'].map((qid) => ({ qid, kind: 'text', questionText: 'Why?', answer: 'apple' }));
+  notes = noted('missing');
+  const before = calls;
+  const { body } = await check(run, { questions });
+  assert.deepEqual([calls - before, body.state.reply.kind], [2, 'unavailable']);
 });

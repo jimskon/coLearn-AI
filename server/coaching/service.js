@@ -22,6 +22,13 @@ const SELECT_ROW = `
 
 const seconds = (value) => (value == null ? null : Number(value));
 
+/** What the group was told about each question; only a follow-up names somebody. */
+function publicRemarks(row) {
+  const told = (typeof row.notes === 'string' ? parse(row.notes) : row.notes)?.told || {};
+  return Object.fromEntries(Object.entries(told).map(([qid, remark]) =>
+    [qid, remark.kind === 'follow_up' ? { ...remark, forName: row.reply_for_name || null } : remark]));
+}
+
 /** What the page may know about a question group. */
 function publicState(row) {
   const used = Number(row.active_seconds);
@@ -37,6 +44,7 @@ function publicState(row) {
     reply: row.reply_kind && row.reply_kind !== 'none'
       ? { kind: row.reply_kind, text: row.reply_text, forName: row.reply_for_name || null }
       : null,
+    questions: publicRemarks(row),
     finished: !!row.finished_by,
   };
 }
@@ -118,35 +126,41 @@ async function someoneElse(instanceId, userId) {
 
 const hasFlag = (mode, flag) => String(mode || '').toLowerCase().split(',').some((item) => item.trim() === flag);
 
-/** \aimode: the questions' own settings win over the activity's; praise is on unless switched off. */
-function wantsPraise({ activityAiMode, questions }) {
-  const own = questions.map((q) => q.aiMode)
-    .filter((mode) => hasFlag(mode, 'positive') || hasFlag(mode, 'no-positive'));
-  return !(own.length ? own : [activityAiMode]).some((mode) => hasFlag(mode, 'no-positive'));
+/** \aimode: a question's own setting wins over the activity's; praise is on unless switched off. */
+function wantsPraise({ activityAiMode, questions }, qid) {
+  const own = questions.find((q) => q.qid === qid)?.aiMode;
+  const mode = hasFlag(own, 'positive') || hasFlag(own, 'no-positive') ? own : activityAiMode;
+  return !hasFlag(mode, 'no-positive');
 }
 
 /**
  * Decide the reply to a submission. `before` is what is known from earlier
- * checks: { answers, notes, secondsSince, followUpAsked, lastReply }.
+ * checks: { answers, notes, secondsSince, followUpAsked }. The notes returned
+ * hold what the group was told (`told`, by question) and at which stage.
  */
 async function decide(input, { stage, trigger, usedShare, before }) {
   const answers = Object.fromEntries(input.questions.map((q) =>
     // Code written beside a text answer is part of the work: changing only that is a change.
     [q.qid, q.codeChanged ? `${q.answer}\n${q.codeContext}` : q.answer]));
   const flat = (map) => (map ? input.questions.map((q) => map[q.qid] ?? '').join('\n') : null);
-  const unchanged = before.answers != null && flat(before.answers) === flat(answers);
+  const told = before.notes?.told || {};
+  const same = input.questions.map((q) => q.qid).filter((qid) => before.answers != null && before.answers[qid] === answers[qid]);
   const leaving = trigger !== 'check';
+  const positive = (qid) => wantsPraise(input, qid);
+  const finish = (reply, notes) => ({
+    ...reply, answers, strength: notes ? strengthOf(notes.questions) : null,
+    notes: notes && { ...notes, stage, told: reply.questions },
+  });
+
+  if (before.notes && flat(before.answers) === flat(answers) && strengthOf(before.notes.questions) === 'strong') {
+    // Nothing new to judge: they talked over the follow-up question, or go on.
+    const notes = { ...before.notes, questions: before.notes.questions.map((q) => ({ ...q, asked: null })) };
+    return finish(chooseReply({ notes, stage, trigger, followUpAsked: true, told, positive }), notes);
+  }
+
   const quickSmallChange = isQuickSmallChange({
     before: flat(before.answers), after: flat(answers), secondsSince: before.secondsSince,
   });
-
-  if (unchanged && before.notes && strengthOf(before.notes.questions) === 'strong') {
-    // Nothing new to judge: they talked over the follow-up question, or go on.
-    const reply = chooseReply({
-      notes: { ...before.notes, asked: null }, stage, trigger, followUpAsked: true, positive: wantsPraise(input),
-    });
-    return { ...reply, notes: before.notes, answers, strength: 'strong' };
-  }
   const purpose = leaving ? 'leaving' : quickSmallChange ? 'guess' : stage === 'early' ? 'early' : 'up';
   const notes = await takeNotes({
     ...input,
@@ -154,17 +168,31 @@ async function decide(input, { stage, trigger, usedShare, before }) {
     classGuidance: await fetchClassGuidance(input.instanceId),
     lenient: [input.activityAiMode, ...input.questions.map((q) => q.aiMode)].some((mode) => hasFlag(mode, 'lenient')),
     earlier: before.notes,
-    lastReply: before.lastReply,
+    told,
     purpose,
   });
+  if (notes && before.notes) {
+    // An answer that was complete and did not change stays complete.
+    const earlier = new Map(before.notes.questions.map((q) => [q.qid, q]));
+    notes.questions = notes.questions.map((q) => {
+      const old = same.includes(q.qid) && earlier.get(q.qid);
+      return old && strengthOf([old]) === 'strong' ? { ...old, asked: null } : q;
+    });
+  }
 
-  const reply = chooseReply({
-    notes, stage, trigger, usedShare, quickSmallChange,
+  return finish(chooseReply({
+    notes, stage, trigger, usedShare, quickSmallChange, told, positive,
     progressed: !!notes && !!before.notes && countPresent(notes.questions) > countPresent(before.notes.questions),
     followUpAsked: before.followUpAsked,
-    positive: wantsPraise(input),
-  });
-  return { ...reply, notes, answers, strength: notes ? strengthOf(notes.questions) : null };
+    // While they work on one question, what was said about the others stands.
+    unchanged: same.length < input.questions.length && before.notes?.stage === stage ? same : [],
+  }), notes);
+}
+
+/** The notes of one reply, for the records: what was said earlier is in the rows before it. */
+function notesOfReply(notes) {
+  const told = Object.fromEntries(Object.entries(notes.told).map(([qid, { earlier, ...remark }]) => [qid, remark]));
+  return { ...notes, told };
 }
 
 /** Per question: is anything still open? Empty when the AI could not review the answers. */
@@ -191,7 +219,7 @@ async function check(input) {
     stage: state.stage, trigger, usedShare: state.usedSeconds / state.plannedSeconds,
     before: {
       answers: parse(row.last_answers), notes: parse(row.notes), secondsSince: seconds(row.since_check),
-      followUpAsked: Number(row.follow_up_asked) === 1, lastReply: row.reply_text,
+      followUpAsked: Number(row.follow_up_asked) === 1,
     },
   });
 
@@ -215,12 +243,12 @@ async function check(input) {
         strength, reply_kind, reply_text, notes)
      VALUES (?, ?, UTC_TIMESTAMP(3), ?, ?, ?, ?, ?, ?, ?, ?)`,
     [instanceId, groupNum, trigger, state.stage, row.active_seconds, row.planned_seconds,
-      result.strength, result.kind, result.text, notesJson]
+      result.strength, result.kind, result.text, result.notes && JSON.stringify(notesOfReply(result.notes))]
   );
 
   const next = publicState({
     ...row, can_continue: result.canContinue ? 1 : 0, reply_kind: result.kind, reply_text: result.text,
-    reply_for_name: helper?.name ?? null, finished_by: finishedBy,
+    reply_for_name: helper?.name ?? null, finished_by: finishedBy, notes: notesJson ?? row.notes,
   });
   global.emitCoaching?.(instanceId, next);
   return { advance: result.advance, forced: result.advance && trigger !== 'check', open: openByQuestion(result.notes), state: next };
@@ -233,7 +261,7 @@ async function preview(input) {
     stage: 'early', trigger: input.trigger, usedShare: 0,
     before: {
       answers: before.answers || null, notes: before.notes || null, secondsSince: null,
-      followUpAsked: !!before.followUpAsked, lastReply: before.lastReply || null,
+      followUpAsked: !!before.followUpAsked,
     },
   });
   return {
@@ -243,9 +271,10 @@ async function preview(input) {
     state: {
       groupNum: input.groupNum, stage: 'early', canContinue: true, finished: result.advance,
       reply: result.kind === 'none' ? null : { kind: result.kind, text: result.text, forName: null },
+      questions: (result.notes || before.notes)?.told || {},
     },
     previous: {
-      answers: result.notes ? result.answers : before.answers, notes: result.notes || before.notes, lastReply: result.text,
+      answers: result.notes ? result.answers : before.answers, notes: result.notes || before.notes,
       followUpAsked: before.followUpAsked || result.kind === 'follow_up',
     },
   };

@@ -2,9 +2,9 @@ import React, { useCallback, useEffect, useMemo, useRef } from 'react';
 import { Alert, Badge, Button, Spinner } from 'react-bootstrap';
 import QuestionScorePanel from '../../components/QuestionScorePanel';
 import InfoBubble from '../../components/activity/InfoBubble';
-import CoachingReply from '../../components/activity/CoachingReply';
+import CoachedQuestion from '../../components/activity/CoachedQuestion';
 import { collectInfosForTarget, questionKey } from '../../utils/parseSheet';
-import { groupQuestions } from '../../utils/coaching';
+import { groupMessage } from '../../utils/coaching';
 import htmlText from '../../../../shared/stripHtml.cjs';
 import useRuntimeFeatures from '../../hooks/useRuntimeFeatures';
 import { shouldShowQuestionGradePreview } from './gradeQuestionPreviewUi';
@@ -33,12 +33,7 @@ function collectGroupInfos(group, target) {
   return collectInfosForTarget([group?.intro, group?.prelude, group?.content], target);
 }
 
-// The author's sample answers, for a question group the group has left.
-function sampleAnswers(group) {
-  return groupQuestions(group)
-    .map((block) => ({ qid: questionKey(block), text: htmlText.stripHtml(block.samples?.[0] || '').trim() }))
-    .filter(({ text }) => text);
-}
+const sampleAnswer = (block) => htmlText.stripHtml(block.samples?.[0] || '').trim();
 
 export default function RunActivityWorkspace({
   activityPaused,
@@ -164,10 +159,13 @@ export default function RunActivityWorkspace({
     if (isSandbox || isAssessmentMode) return;
 
     window.setTimeout(() => {
-      // What the group is told on leaving comes just above the next questions.
+      // What the group is told on leaving is read before the next questions: the
+      // reviews of unfinished work, or the last new word about what was good.
+      const left = document.querySelector(`[data-question-group="${completedGroupCount}"]`);
+      const review = left?.querySelector('[data-remark="review"]');
+      const praise = [...(left?.querySelectorAll('[data-new-remark]') || [])].at(-1)?.querySelector('[data-remark-text]');
       const next = document.querySelector('[data-active-group="true"]');
-      const reply = document.querySelector(`[data-left-group="${completedGroupCount}"] [data-coaching-reply]`);
-      (reply || next)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      (review || praise || next)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }, 50);
   }, [completedGroupCount, isSandbox, isAssessmentMode]);
   // Instructors see every group, so "current" for them is the student's
@@ -263,9 +261,9 @@ export default function RunActivityWorkspace({
             ? testEditable
             : (canEditAnswers && isActive && isCurrent && !isComplete);
 
-          // One reply for the whole question group (server/coaching/).
+          // What was said about each question (server/coaching/).
           const coaching = isAssessmentMode ? null : coachingStates[index + 1];
-          const showReply = !!coaching?.reply && (isSandbox || isComplete || (isCurrent && !coaching.finished));
+          const isWorking = !isComplete && !coaching?.finished;
 
           const showGroup =
             isSandbox
@@ -283,7 +281,7 @@ export default function RunActivityWorkspace({
               key={`group-${index}`}
               className="mb-4"
               data-active-group={isCurrent ? 'true' : undefined}
-              data-left-group={isComplete ? String(index + 1) : undefined}
+              data-question-group={index + 1}
               data-current-group={editable ? 'true' : undefined}
               data-sandbox-group={isSandbox ? String(index) : undefined}
             >
@@ -374,11 +372,20 @@ export default function RunActivityWorkspace({
                   aiLockReason: assignmentAiLockReason,
                 });
 
-                if (block.type !== 'question' || !isAssessmentMode) {
+                if (block.type !== 'question') {
+                  return <div key={`group-${index}-block-${bIndex}`}>{renderedBlock}</div>;
+                }
+                if (!isAssessmentMode) {
                   return (
-                    <div key={`group-${index}-block-${bIndex}`}>
+                    <CoachedQuestion
+                      key={`group-${index}-block-${bIndex}`}
+                      qid={questionKey(block)}
+                      remark={coaching?.questions?.[questionKey(block)]}
+                      working={isWorking}
+                      sample={sampleAnswer(block)}
+                    >
                       {renderedBlock}
-                    </div>
+                    </CoachedQuestion>
                   );
                 }
 
@@ -499,11 +506,8 @@ export default function RunActivityWorkspace({
                 );
               })}
 
-              {showReply && (
-                <CoachingReply
-                  reply={coaching.reply}
-                  samples={coaching.reply.kind === 'review' ? sampleAnswers(group) : []}
-                />
+              {coaching && (isSandbox || isComplete || isCurrent) && (
+                <div role="status" style={{ whiteSpace: 'pre-wrap' }}>{groupMessage(coaching, { working: isWorking })}</div>
               )}
 
               {isSandbox && canSubmitGroup && (

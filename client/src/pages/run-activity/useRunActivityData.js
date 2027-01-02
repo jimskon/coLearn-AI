@@ -314,6 +314,12 @@ export default function useRunActivityData({
           setPreamble([]);
           return;
         }
+        // The page asks for the access code, then loads again.
+        if (refusal?.code_required) {
+          setQuestionsLoaded(false);
+          setActivity((prev) => ({ ...prev, code_entered: false }));
+          return;
+        }
         // It ended without this student. A page that has the questions keeps
         // them, and hands in what is on it.
         if (refusal?.closed_at) {

@@ -523,14 +523,15 @@ function computeTestWindow(instance) {
 
 
 /**
- * Sends 403 and returns true when a student hands in work before the start.
+ * Sends 403 and returns true when a student hands in work before the start, or
+ * without having entered the test's access code.
  * Handing in finishes a run, and a finished run's questions can be read.
  * (An activity hidden meanwhile still takes the work of those who are in it.)
  */
 async function rejectBeforeStart(req, res, instanceId) {
   if (isStaff(req.user)) return false;
   const closed = await runClosedReason(db, instanceId, { questions: true });
-  if (!closed?.opens_at) return false;
+  if (!closed?.opens_at && !closed?.code_required) return false;
   res.status(403).json(closed);
   return true;
 }
@@ -569,6 +570,7 @@ async function clearResponsesForInstance(req, res) {
 	       section_timer_paused = 0,
 	       section_timer_paused_at = NULL,
 	       test_reopen_until = NULL,
+	       test_code_entered_at = NULL,
 	       test_focus_loss_count = 0,
 	       completed_groups  = 0
 	   WHERE id = ?`,
@@ -588,6 +590,7 @@ async function clearResponsesForInstance(req, res) {
 	      section_timer_paused: 0,
 	      section_timer_paused_at: null,
 	      test_reopen_until: null,
+	      code_entered: false,
       completed_groups: 0, // only if you also want to reset it; if not, omit
     });
 
@@ -1167,6 +1170,7 @@ async function getActivityInstanceById(req, res) {
          ai.hidden,
          ai.randomize_order,
          ai.test_access_code,
+         ai.test_code_entered_at,
          ai.ended_at,
          a.title       AS title,
          a.name        AS activity_name,
@@ -1198,6 +1202,8 @@ async function getActivityInstanceById(req, res) {
     } else {
       instance.has_access_code = false;
     }
+    instance.code_entered = !!instance.test_code_entered_at;
+    delete instance.test_code_entered_at;
 
     const [[activitySource]] = await db.query(
       `SELECT ${RUN_SOURCE} FROM ${RUN_SOURCE_FROM} WHERE ai.id = ?`,
@@ -2871,6 +2877,7 @@ async function reopenInstance(req, res) {
       await db.query(
         `UPDATE activity_instances
          SET test_reopen_until = ?,
+             test_code_entered_at = NULL,
              submitted_at      = NULL,
              graded_at         = NULL,
              points_earned     = NULL,
@@ -2880,6 +2887,7 @@ async function reopenInstance(req, res) {
       );
       global.emitInstanceState?.(instanceId, {
         test_reopen_until: reopenUntilDb,
+        code_entered: false,
         submitted_at: null,
         graded_at: null,
         points_earned: null,
@@ -4055,6 +4063,13 @@ async function verifyAccessCode(req, res) {
     }
     if (code.trim().toUpperCase() !== instance.test_access_code.toUpperCase()) {
       return res.status(403).json({ error: 'Incorrect access code.' });
+    }
+    // From now on the server gives this run's questions out (runClosedReason).
+    if (!isStaff(req.user)) {
+      await db.query(
+        `UPDATE activity_instances SET test_code_entered_at = COALESCE(test_code_entered_at, UTC_TIMESTAMP()) WHERE id = ?`,
+        [instanceId]
+      );
     }
     return res.json({ ok: true });
   } catch (err) {

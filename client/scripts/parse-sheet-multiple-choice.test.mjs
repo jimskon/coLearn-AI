@@ -88,12 +88,14 @@ test('parses only supported score types and preserves unsupported ones for valid
   assert.deepEqual(parseScoreCommand('\\score{2,response}'), {
     points: 2,
     type: 'response',
+    rubric: null,
     supported: true,
   });
 
   assert.deepEqual(parseScoreCommand('\\score{2,choice}'), {
     points: 2,
     type: 'choice',
+    rubric: null,
     supported: false,
   });
 
@@ -101,6 +103,7 @@ test('parses only supported score types and preserves unsupported ones for valid
     getUnsupportedScoreTypeMessage('choice'),
     'Unsupported \\score type "choice". Multiple-choice questions should use \\score{points,response}.',
   );
+  assert.equal(parseScoreCommand('\\score{2,code}{2 points: uses {braces}}').rubric, '2 points: uses {braces}');
 });
 
 test('allows surveys and self-scoring choices in test mode', () => {

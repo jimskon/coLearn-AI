@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { askDelay, clockOffset, keepAsking, testClock } from '../src/pages/run-activity/testStart.js';
+import { asksForCode, askDelay, clockOffset, keepAsking, testClock } from '../src/pages/run-activity/testStart.js';
 
 const start = new Date('2026-12-01T10:00:00Z');
 const end = new Date('2026-12-01T10:30:00Z');
@@ -13,6 +13,18 @@ test('a test is locked until its start, then runs to its end', () => {
   assert.deepEqual(clock('10:00:00'), { lockedBefore: false, lockedAfter: false, remainingSeconds: 1800, expired: false });
   assert.deepEqual(clock('10:30:00'), { lockedBefore: false, lockedAfter: false, remainingSeconds: 0, expired: true });
   assert.deepEqual(clock('09:00:00', { submitted: true }), { lockedBefore: false, lockedAfter: true, remainingSeconds: 0, expired: false });
+});
+
+test('the access code is for taking a test, not for looking at it afterwards', () => {
+  const withCode = { has_access_code: true, submitted_at: null };
+  const student = { isStudent: true };
+  assert.equal(asksForCode(withCode, student), true);
+  assert.equal(asksForCode({ ...withCode, code_entered: true }, student), false);
+  assert.equal(asksForCode({ ...withCode, submitted_at: '2026-12-01 10:20:00' }, student), false);
+  assert.equal(asksForCode({ has_access_code: false }, student), false);
+  assert.equal(asksForCode(withCode, { ...student, over: true }), false, 'nothing left to take');
+  assert.equal(asksForCode(withCode, { isStudent: false }), false);
+  assert.equal(asksForCode(null, student), false, 'while the page loads');
 });
 
 test('the page goes by the server\'s clock, however wrong its own is', () => {

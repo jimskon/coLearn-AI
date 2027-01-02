@@ -23,7 +23,7 @@ const CREATOR_HOUSE_STYLE_SUMMARY = [
   '- Put \\responsemode{answer} or \\responsemode{questions} on its own line immediately after \\question{...}; never attach it to the question header.',
   '- Use \\responsemode{answer} for ordinary questions and \\responsemode{questions} for prompts that ask students to write questions.',
   '- Treat \\responsemode{answer} as the default for legacy content, but include it explicitly in new questions when practical.',
-  '- For mode=test, include an explicit \\score{points,type} rubric block for every question so grading is unambiguous.',
+  '- For mode=test, include an explicit rubric block for every question so grading is unambiguous: \\score{points,type} on its own line, then the rubric on the next lines, then \\endscore on its own line.',
   '- Use \\textresponse{n} for short written answers.',
   '- For multiple-choice questions, use \\multiplechoice{exact correct choice text} followed by one \\choice{...} line per choice, then \\endmultiplechoice.',
   '- Never use A/B/C letter labels or other abbreviations inside \\multiplechoice{...}; the answer text must exactly match one \\choice{...} value.',
@@ -59,7 +59,7 @@ function buildActivityGenerationInstructions(modeOrFlag) {
     'Only include \\info blocks if the creator explicitly asks for them.',
     'If you use \\info, only use these targets: questiongroup, question, textresponse, coderesponse, submitbutton, and aifeedback. Never use \\info{instructor,...}.',
     isTestMode
-      ? 'For mode=test, create one continuous assessment with no \\section commands and no section timers. Every question must include an explicit \\score{points,type} rubric block that matches how it will be graded.'
+      ? 'For mode=test, create one continuous assessment with no \\section commands and no section timers. Every question must include an explicit rubric block that matches how it will be graded: \\score{points,type} on its own line, then the rubric on the next lines, then \\endscore on its own line.'
       : isAssignmentMode
         ? 'For mode=assignment, create a project-style lab assignment with a clear project goal, a small sequence of milestone tasks, optional checkpoints, and a final assembled solution. Do not require a linear worksheet flow or section headings.'
         : 'Always produce a complete first-pass activity draft with at least one \\section and at least one \\questiongroup.',
@@ -1172,7 +1172,7 @@ function buildQuestionRevisionInstructions() {
     'For multiple-choice questions, preserve the author’s intent: use \\multiplechoice{exact correct choice text} only for questions that truly have a correct answer, then list one \\choice{...} line for each option and close with \\endmultiplechoice. Keep \\multiplechoice{} blank for survey or opinion questions and still list the choices. Never invent a placeholder answer to satisfy the parser.',
     'Never use A/B/C letter labels or numeric labels inside \\multiplechoice{...}; the answer text must exactly match one \\choice{...} value.',
     'For new questions, explicitly include \\responsemode{answer} unless the student should write questions, in which case use \\responsemode{questions}.',
-    'If the question is graded, preserve or add an explicit \\score{points,type} rubric block that matches the revised task.',
+    'If the question is graded, preserve or add an explicit rubric block that matches the revised task: \\score{points,type} on its own line, then the rubric on the next lines, then \\endscore on its own line.',
     'Keep sample responses and feedback prompts plain text.',
     'Retain only valid coLearn-AI response-type blocks such as \\textresponse, \\python, \\pythonremote, \\pythonturtle, \\cpp, \\ai, and \\responsemode.',
     'In summary, briefly state the learner-facing changes you made.',

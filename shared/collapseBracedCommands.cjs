@@ -10,8 +10,9 @@
 // is the single value "HQ\n40.7" there. Server-side readers must join lines the
 // same way or they disagree with the page: grading then finds no answer key and
 // answer-key redaction misses the key. The page imports this module, so there
-// is one list. \question may carry a name: \question[2a]{...}.
-const TAG_START = /^\s*\\(?:title|name|activitycontext|studentlevel|aicodeguidance|aimode|mode|text|section\*?|questiongroup|question(?:\[[^\]\n{}]*\])?|responsemode|multiplechoice|choice|sampleresponses|feedbackprompt|followupprompt|info|table|image|link|file|pythonturtle|pythonremote|cpp|include)\{/;
+// is one list. \question may carry a name: \question[2a]{...}. A \score line is
+// joined only when its rubric is in braces too: \score{1,response}{...}.
+const TAG_START = /^\s*\\(?:title|name|activitycontext|studentlevel|aicodeguidance|aimode|mode|text|section\*?|questiongroup|question(?:\[[^\]\n{}]*\])?|responsemode|multiplechoice|choice|sampleresponses|feedbackprompt|followupprompt|info|table|image|link|file|pythonturtle|pythonremote|cpp|include|score\{[^{}\n]*\}\s*)\{/;
 
 function braceDelta(s) {
   return (s.match(/\{/g)?.length || 0) - (s.match(/\}/g)?.length || 0);

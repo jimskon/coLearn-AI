@@ -13,7 +13,8 @@
  * reader that created every key already stored, check for check and in the
  * same order:
  *   - multi-line braced commands are joined first (collapseBracedCommands);
- *   - an open \score{n,type} body swallows every line up to \endscore;
+ *   - an open \score{n,type} body swallows every line up to \endscore
+ *     (\score{n,type}{rubric} is complete in itself);
  *   - display blocks (\pythondisplay, \cppdisplay) and code bodies (\cpp,
  *     \python, \pythonremote, \pythonturtle) swallow their lines, with the
  *     page's quirks kept: a \cpp line inside any code body opens a new C++
@@ -61,7 +62,6 @@
   const PYTHON_TURTLE_OPEN = /^\\pythonturtle(?:\{([^}]*)\})?$/i;
   const DISPLAY_OPEN = /^\\(python|cpp)display(?:\{([^}]*)\})?$/i;
   const DISPLAY_CLOSE = /^\\end(python|cpp)display$/i;
-  const SCORE_OPEN = /^\\score\{(\d+)\s*,\s*([^}]+?)\}\s*$/i;
   const MULTIPLE_CHOICE_OPEN = /^\\multiplechoice\{([\s\S]*?)\}\s*$/;
 
   function displayCommand(trimmed) {
@@ -284,8 +284,9 @@
       }
       if (inAi) continue;
 
-      if (SCORE_OPEN.test(trimmed) && open) {
-        inScore = true;
+      const score = open && grammar.scoreCommand(trimmed);
+      if (score) {
+        inScore = score.rubric === null;
         continue;
       }
 

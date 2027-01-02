@@ -312,3 +312,9 @@ test('round-trip: aiMode override', () => {
   const p = parseRawQuestion(generateQuestion(v).split('\n'));
   assert.equal(p.aiMode, 'passive');
 });
+
+test('parseRawQuestion reads a rubric in braces', () => {
+  const r = parseRawQuestion(['\\question{Q}', '\\score{10,response}{Full marks.}', '\\textresponse{3}', '\\endquestion']);
+  assert.deepEqual(r.scoreBlock, { points: 10, type: 'response', rubric: 'Full marks.' });
+  assert.equal(r.responseType, 'text');
+});

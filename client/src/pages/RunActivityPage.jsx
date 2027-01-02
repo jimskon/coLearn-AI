@@ -16,7 +16,7 @@ import {
   shouldHideStudentTestSections,
   shouldSuppressStudentTestFeedbackUi,
 } from './run-activity/testModeUi';
-import { keepAsking, testClock } from './run-activity/testStart';
+import { asksForCode, keepAsking, testClock } from './run-activity/testStart';
 import useRunModePolicy from './run-activity/useRunModePolicy';
 import useRunActivityData from './run-activity/useRunActivityData';
 import useRunActivitySync from './run-activity/useRunActivitySync';
@@ -317,10 +317,7 @@ function RunActivity({
   const [isSubmitting, setIsSubmitting] = useState(false);
 
 
-  // Access-code gate: students must enter the professor's code before the exam unlocks.
-  const [codeVerified, setCodeVerified] = useState(() => {
-    try { return !!sessionStorage.getItem(`accessCode:${instanceId}`); } catch { return false; }
-  });
+  // Access-code gate: the server gives out the questions once the code is entered.
   const [codeInput, setCodeInput] = useState('');
   const [codeError, setCodeError] = useState('');
   const [codeChecking, setCodeChecking] = useState(false);
@@ -696,6 +693,7 @@ function RunActivity({
   const waitingForQuestions = isStudent && !!testWindow && !questionsLoaded;
   // Until the instructor gives the test another time.
   const missedTest = waitingForQuestions && closedAt === testWindow.end.getTime();
+  const needsCode = asksForCode(activity, { isStudent, over: timeExpired });
 
   /* useEffect(() => {
      if (!isTestMode || !testWindow) {
@@ -1156,7 +1154,7 @@ function RunActivity({
   }, [isTestMode, testWindow, activity?.submitted_at]);
 
   // The test has started and its questions are not here yet: ask until they are.
-  const mustAskForQuestions = waitingForQuestions && !missedTest && !testLockState.lockedBefore && testLockState.remainingSeconds != null;
+  const mustAskForQuestions = waitingForQuestions && !missedTest && !needsCode && !testLockState.lockedBefore && testLockState.remainingSeconds != null;
   useEffect(() => {
     if (!mustAskForQuestions) return undefined;
     return keepAsking(() => loadActivityRef.current());
@@ -1206,7 +1204,7 @@ function RunActivity({
       !activity?.submitted_at &&
       !testLockState.lockedBefore &&
       questionsLoaded &&
-      (!activity?.has_access_code || codeVerified);
+      !needsCode;
 
     if (!canMonitor) return undefined;
 
@@ -1261,10 +1259,9 @@ function RunActivity({
     instanceId,
     activity?.submitted_at,
     activity?.test_focus_enforcement,
-    activity?.has_access_code,
+    needsCode,
     testLockState.lockedBefore,
     questionsLoaded,
-    codeVerified,
   ]);
 
 
@@ -2605,8 +2602,9 @@ function RunActivity({
       });
       const data = await res.json().catch(() => ({}));
       if (res.ok && data.ok) {
-        try { sessionStorage.setItem(`accessCode:${instanceId}`, '1'); } catch {}
-        setCodeVerified(true);
+        setCodeInput('');
+        setActivity((prev) => ({ ...prev, code_entered: true }));
+        loadActivityRef.current(); // now with the questions
       } else {
         setCodeError(data.error || 'Incorrect code. Try again.');
       }
@@ -2629,7 +2627,7 @@ function RunActivity({
             {' '}<Alert.Link href="/classes">Back to your classes</Alert.Link>
           </Alert>
         </Container>
-      ) : isStudent && activity?.has_access_code && !codeVerified ? (
+      ) : needsCode ? (
         <Container className="pt-3 mt-2">
           <div className="d-flex justify-content-center align-items-center" style={{minHeight:'50vh'}}>
             <div className="card shadow" style={{maxWidth:420,width:'100%'}}>

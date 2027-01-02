@@ -123,7 +123,7 @@
       if (name === 'score') {
         const match = line.match(/^\\score\{\s*(\d+)\s*,\s*([a-z]+)\s*\}/i);
         if (match) current.scores[match[2].toLowerCase()] = Number(match[1]);
-        skipUntil = '\\endscore';
+        if (grammar.scoreCommand(line)?.rubric == null) skipUntil = '\\endscore';
         continue;
       }
 

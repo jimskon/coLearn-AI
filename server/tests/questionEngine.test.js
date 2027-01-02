@@ -344,3 +344,14 @@ test('isNamed tells an activity with question names from one without', () => {
   const named = nameQuestions(text).text;
   assert.equal(nameQuestions(named).text, named);
 });
+
+test('a \\score line with its rubric in braces swallows nothing', () => {
+  const text = [
+    '\\questiongroup{G}',
+    '\\question{Q}', '\\score{5,response}{Full marks for', 'the loop}', '\\cpp', '\\endcpp', '\\endquestion',
+    '\\question{After}', '\\endquestion',
+    '\\endquestiongroup',
+  ].join('\n');
+  assert.deepEqual(names(text), ['1a', '1b']);
+  assert.equal(outlineActivity(text).questions[0].codeCells.length, 1);
+});

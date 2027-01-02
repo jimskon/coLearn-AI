@@ -90,9 +90,8 @@ async function staffCounts(courseId) {
   }]));
 }
 
-/** What a student may know of a run. A score is sent only once the instructor has reviewed it. */
+/** What a student may know of a run. The score is preliminary until the instructor has reviewed it. */
 function runForStudent(r) {
-  const reviewed = Number(r.review_complete) === 1;
   return {
     group_number: r.group_number,
     members: Number(r.members),
@@ -100,8 +99,8 @@ function runForStudent(r) {
     completed_groups: Number(r.completed_groups || 0),
     total_groups: Number(r.total_groups || 0),
     submitted: !!r.submitted_at,
-    reviewed,
-    score: reviewed && r.points_earned != null && Number(r.points_possible) > 0
+    reviewed: Number(r.review_complete) === 1,
+    score: r.submitted_at && r.points_earned != null && Number(r.points_possible) > 0
       ? { earned: Number(r.points_earned), possible: Number(r.points_possible) }
       : null,
     due_at: r.assignment_due_at,

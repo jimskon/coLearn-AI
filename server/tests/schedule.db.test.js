@@ -328,6 +328,68 @@ test('a test\'s questions stay on the server until it starts', async () => {
   assert.equal((await questions()).status, 403, 'moved to later');
 });
 
+test('a test with an access code gives its questions out once the code is entered', async () => {
+  const quiz = await addActivity('Coded', 'test', 11);
+  const now = new Date(Date.now() - 60_000).toISOString().slice(0, 19).replace('T', ' ');
+  const run = await addRun(quiz, 1, 'ana', { test_start_at: now, test_duration_minutes: 30, total_groups: 1, test_access_code: 'ABC234' });
+  const at = `activity-instances/${run}`;
+  const questions = (who = 'ana', headers) => call(who, 'GET', `${at}/preview-doc`, null, headers);
+  const enter = (code, who = 'ana') => call(who, 'POST', `${at}/verify-access-code`, { code });
+  const entered = async () => (await call('ana', 'GET', at)).body.code_entered;
+  const setRun = (row) => db.query('UPDATE activity_instances SET ? WHERE id = ?', [row, run]);
+
+  const refused = await questions();
+  assert.deepEqual([refused.status, refused.body.code_required, 'lines' in refused.body], [403, true, false]);
+  const page = await call('ana', 'GET', at);
+  assert.deepEqual([page.status, page.body.has_access_code, page.body.code_entered], [200, true, false]);
+  assert.doesNotMatch(JSON.stringify(page.body), /ABC234|test_code_entered_at/);
+
+  // Handing in would finish the run, and so open it.
+  for (const route of ['submit-test', 'submit-assignment', 'submit-group']) {
+    const early = await call('ana', 'POST', `${at}/${route}`, { studentId: people.ana.id, groupNum: 1, answers: {}, questions: [] });
+    assert.deepEqual([early.status, early.body.code_required], [403, true], route);
+  }
+  await db.query("INSERT INTO response_drafts (activity_instance_id, question_id, response, answered_by_user_id) VALUES (?, '1a', 'x', ?)", [run, people.ana.id]);
+  assert.equal((await questions()).status, 403, 'having written something is not the code');
+
+  // Only the right code, and only from the student whose test it is.
+  assert.equal((await enter('ZZZZZZ')).status, 403);
+  assert.equal((await enter('ABC234', 'ben')).status, 403);
+  assert.match((await questions('teacher')).body.lines.join(), /Why\?/, 'staff need none');
+  assert.equal((await enter('ABC234', 'teacher')).status, 200);
+  assert.equal(await entered(), false, 'staff do not enter it for the student');
+  assert.equal((await enter('abc234')).status, 200);
+  assert.equal(await entered(), true);
+  assert.match((await questions()).body.lines.join(), /Why\?/);
+
+  // Before the start the code opens nothing.
+  await setRun({ test_start_at: LATER });
+  assert.equal((await questions()).body.opens_at, LATER);
+
+  // It is for taking the test, not for looking at it after that.
+  await setRun({ test_start_at: now, submitted_at: now, test_code_entered_at: null });
+  assert.equal((await questions()).status, 200, 'handed in');
+  const reopened = await call('teacher', 'POST', `${at}/reopen`, { minutes: 20 });
+  assert.equal(reopened.status, 200);
+  assert.equal((await questions()).body.code_required, true, 'reopened');
+  assert.equal((await enter('ABC234')).status, 200);
+  assert.equal((await questions()).status, 200);
+  await setRun({ test_start_at: '2026-01-05 10:00:00', test_reopen_until: null, test_code_entered_at: null });
+  assert.equal((await questions()).status, 200, 'over, with answers to hand in');
+  await db.query('DELETE FROM response_drafts WHERE activity_instance_id = ?', [run]);
+  assert.ok((await questions()).body.closed_at, 'over, without answers');
+
+  // The class's test student enters it too.
+  const asStudent = { 'x-view-as-student': String(ids.course) };
+  await setRun({ test_start_at: now });
+  await set(quiz, { opens_at: iso(now), minutes: 30 });
+  const tried = await call('teacher', 'POST', `courses/${ids.course}/activities/${quiz}/try`, null, asStudent);
+  const own = `activity-instances/${tried.body.instanceId}`;
+  assert.equal((await call('teacher', 'GET', `${own}/preview-doc`, null, asStudent)).body.code_required, true);
+  assert.equal((await call('teacher', 'POST', `${own}/verify-access-code`, { code: 'ABC234' }, asStudent)).status, 200);
+  assert.equal((await call('teacher', 'GET', `${own}/preview-doc`, null, asStudent)).status, 200);
+});
+
 test('an open test page is told when its start is moved', async () => {
   const [quiz] = await runs(ids.quiz);
   const told = [];

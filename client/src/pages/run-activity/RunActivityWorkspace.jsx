@@ -669,6 +669,13 @@ export default function RunActivityWorkspace({
           </Alert>
         )}
 
+        {isAssessmentMode && !isPracticeMode && !isSandbox && isSubmitted && overallTestTotals.max === 0 && isInstructor && (
+          <Alert variant="warning" className="mt-3">
+            There is no score: this {isAssignmentMode ? 'lab' : 'test'} was graded out of 0 points. Points come from
+            the <code>\score</code> blocks of its questions.
+          </Alert>
+        )}
+
         {isAssessmentMode && !isPracticeMode && !isSandbox && overallTestTotals.max > 0 && isInstructor && (
           <Alert variant="info" className="mt-3">
             <strong>{Number(activity?.review_complete) ? 'Reviewed by instructor' : 'Preliminary score — pending instructor review'}</strong>

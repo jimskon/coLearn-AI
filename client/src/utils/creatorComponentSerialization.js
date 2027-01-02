@@ -129,7 +129,9 @@ function managedQuestionBodyLines(componentLines) {
 
     if (name === 'score') {
       const type = trimmed.match(/^\\score\{\s*\d+\s*,\s*(response|code|output)\s*\}/i)?.[1]?.toLowerCase();
-      const endIndex = blockEnd(componentLines, index, '\\endscore');
+      const endIndex = /^\\score\{[^{}]*\}\s*\{/i.test(trimmed)
+        ? braceSpanEnd(componentLines, index) // the rubric is in braces
+        : blockEnd(componentLines, index, '\\endscore');
       if (type) {
         preserved.push(SCORE_TOKEN(type));
         // Kept so a score the inspector cannot rebuild can be restored verbatim

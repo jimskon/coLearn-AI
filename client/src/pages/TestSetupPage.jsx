@@ -254,7 +254,8 @@ export default function TestSetupPage() {
                   />
                   <Form.Text muted>
                     A random 6-character code will be generated. Display it on the board;
-                    students must type it in before the exam unlocks.
+                    students must type it in before the exam unlocks. They do not need it to look at
+                    their test after they submit it.
                   </Form.Text>
                 </Col>
               </Row>

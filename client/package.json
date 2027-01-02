@@ -1,7 +1,7 @@
 {
   "name": "colearn-ai-client",
   "type": "module",
-  "version": "2.16.1",
+  "version": "2.16.4",
   "scripts": {
     "dev": "vite",
     "start": "vite",

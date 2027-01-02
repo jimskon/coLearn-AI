@@ -126,7 +126,7 @@ export function studentCard(activity, { demoClass = false, now = new Date() } = 
 
   let outcome = '';
   if (done) {
-    if (run?.score) outcome = `Score ${run.score.earned}/${run.score.possible}`;
+    if (run?.score) outcome = `${run.reviewed || kind === 'practice' ? 'Score' : 'Preliminary score'} ${run.score.earned}/${run.score.possible}`;
     else if (run?.reviewed) outcome = 'Reviewed';
     else if (run?.submitted && kind !== 'practice') outcome = 'Submitted, waiting for review';
     else if (activity.student_status === 'ended') outcome = 'Ended before it was finished';

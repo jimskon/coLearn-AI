@@ -71,6 +71,26 @@ print(1)
   }
 });
 
+test('points with the rubric in braces count, and never show in the question', async () => {
+  const { parseSheetToBlocks } = await loadParser();
+  const read = (...score) => {
+    const { blocks, issues } = parseSheetToBlocks(['\\title{Q}', '\\mode{test}', '\\questiongroup{A}', '\\question{Which?}',
+      ...score, '\\textresponse{2}', '\\endquestion', '\\endquestiongroup'], { returnIssues: true });
+    const { prompt, scores, responseLines } = blocks.find((block) => block.type === 'question');
+    return { prompt, scores, responseLines, issues: issues.map((issue) => issue.message) };
+  };
+  const block = read('\\score{4,code}', '2 points: range(5).', '2 points: {72}.', '\\endscore');
+  assert.equal(block.scores.code.points, 4);
+  assert.deepEqual(block.issues, []);
+  assert.deepEqual(read('\\score{4,code}{2 points: range(5).', '2 points: {72}.}'), block);
+
+  for (const wrong of ['\\score{four,code}{the answer}', '\\endscore']) {
+    const { prompt, issues } = read(wrong);
+    assert.equal(prompt, 'Which?');
+    assert.equal(issues.length, 2, 'the line, and a test without points');
+  }
+});
+
 test('the text for the editor keeps its formatting tags', async () => {
   const { parseSheetToBlocks } = await loadParser();
   const { blocks } = parseSheetToBlocks(String.raw`\questiongroup{Use \texttt{append}}

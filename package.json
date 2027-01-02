@@ -1,6 +1,6 @@
 {
   "name": "colearn-ai",
-  "version": "2.16.4",
+  "version": "2.17.0",
   "private": true,
   "dependencies": {
     "bootstrap": "^5.3.5",
